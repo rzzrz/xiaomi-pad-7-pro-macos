@@ -1,0 +1,111 @@
+Add the muyu boot panel open ring (user-client opens), the matching-query ring (what each process asks
+
+IOKit to match - a process waiting for a service to appear shows its wait here), for the boot panel.
+
+
+
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -2728,6 +2728,78 @@
+ 	return internal_io_service_match_property_table(service, matching, matchingCnt, matches);
+ }
+ 
++/*
++ * muyu boot status panel: the newest user-client opens as (process, provider class, type, result). One slot per open by
++ * fetch_add; 512 slots keep every open of a quiet boot, so the panel can list the first ones too. The array is exported
++ * for LegacyDisplayProbe27.cpp through package/MuyuGpuStatus.h (same layout there).
++ */
++extern "C" {
++struct muyu_open_record {
++	int32_t type;
++	int32_t result;
++	char proc[17];
++	char service[24];
++};
++struct muyu_open_record muyu_open_records[512];
++volatile uint32_t muyu_open_record_next;
++}
++static void
++muyu_note_open(IOService * service, uint32_t connect_type, kern_return_t result)
++{
++	uint32_t slot = __atomic_fetch_add(&muyu_open_record_next, 1, __ATOMIC_RELAXED) & 511u;
++	struct muyu_open_record * record = &muyu_open_records[slot];
++	const OSMetaClass * meta = service ? service->getMetaClass() : NULL;
++	record->type = (int32_t)connect_type;
++	record->result = (int32_t)result;
++	record->proc[0] = 0;
++	proc_selfname(record->proc, (int)sizeof(record->proc));
++	strlcpy(record->service, meta ? meta->getClassName() : "?", sizeof(record->service));
++	__asm__ volatile("dsb sy" ::: "memory");
++}
++
++/*
++ * muyu boot status panel: the matching dictionaries userland hands to IOServiceGetMatchingServices, with the asking
++ * process. A process waiting for a service to appear is sleeping in exactly this call, so the dictionary names what it
++ * is waiting for. 16 entries, newest first by slot arithmetic.
++ */
++extern "C" {
++struct muyu_match_record {
++	char proc[17];
++	char dict[168];
++};
++struct muyu_match_record muyu_match_records[16];
++volatile uint32_t muyu_match_record_next;
++/* The GUI processes' own queries, kept apart: the shared 16-slot ring turns over within seconds
++ * of boot, and the WindowServer wait is exactly what the panel must not lose. */
++struct muyu_match_record muyu_gui_match_records[8];
++volatile uint32_t muyu_gui_match_next;
++volatile uint32_t muyu_gui_match_count;
++}
++static void
++muyu_note_match(OSDictionary * dict)
++{
++	uint32_t slot = __atomic_fetch_add(&muyu_match_record_next, 1, __ATOMIC_RELAXED) & 15u;
++	struct muyu_match_record * record = &muyu_match_records[slot];
++	OSSerialize * s = OSSerialize::withCapacity(512);
++
++	record->proc[0] = 0;
++	proc_selfname(record->proc, (int)sizeof(record->proc));
++	record->dict[0] = 0;
++	if (s && dict->serialize(s)) {
++		strlcpy(record->dict, s->text(), sizeof(record->dict));
++	}
++	if (s) {
++		s->release();
++	}
++	__asm__ volatile("dsb sy" ::: "memory");
++	if (!strncmp(record->proc, "WindowServer", sizeof(record->proc))
++	    || !strncmp(record->proc, "loginwindow", sizeof(record->proc))) {
++		uint32_t gui_slot = __atomic_fetch_add(&muyu_gui_match_next, 1, __ATOMIC_RELAXED) & 7u;
++		muyu_gui_match_records[gui_slot] = *record;
++		__atomic_store_n(&muyu_gui_match_count, __atomic_load_n(&muyu_gui_match_count, __ATOMIC_RELAXED) + 1, __ATOMIC_RELAXED);
++	}
++}
++
+ static kern_return_t
+ internal_io_service_get_matching_services(
+ 	mach_port_t main_port,
+@@ -2749,6 +2821,7 @@
+ 	if ((dict = OSDynamicCast( OSDictionary, obj))) {
+ 		IOTaskRegistryCompatibilityMatching(current_task(), dict);
+ 		*existing = IOUserIterator::withIterator(IOService::getMatchingServices( dict ));
++		muyu_note_match(dict);
+ 		kr = kIOReturnSuccess;
+ 	} else {
+ 		kr = kIOReturnBadArgument;
+@@ -4468,6 +4541,7 @@
+ #if CONFIG_MACF
+ 	if (!native_sandbox_grant(service) && !native_service_sandbox_grant(service, connect_type) &&
+ 	    mac_iokit_check_open_service(kauth_cred_get(), service, connect_type) != 0) {
++		muyu_note_open(service, connect_type, kIOReturnNotPermitted);
+ 		return kIOReturnNotPermitted;
+ 	}
+ #endif
+@@ -4507,6 +4581,7 @@
+ #endif
+ 		res = service->newUserClient( owningTask, (void *) owningTask,
+ 		    connect_type, propertiesDict, &client );
++		muyu_note_open(service, connect_type, res);
+ 
+ 		if (propertiesDict) {
+ 			propertiesDict->release();

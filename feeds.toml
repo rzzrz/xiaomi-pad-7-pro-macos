@@ -1,0 +1,66 @@
+# Sources this board adds to the framework's base feeds.
+#
+# The SoC layer is a pinned shared repository, not a vendored copy: [board] soc_source = "sm7675"
+# selects it by name, and every patch the board's series names under soc: comes from this checkout.
+# Re-pin commit and unixnu.lock together; the patch counts quoted in board.toml [kernel] belong to it.
+
+[[source]]
+name = "sm7675"
+kind = "soc"
+git = "https://github.com/Allenwdk/UniXNU-sm7675-common"
+ref = "main"
+commit = "032bcad2fd2023d5466c4ffc4a52f3883ba11bda"
+
+# Drivers used by the macOS 27.3 bring-up are vendored under drivers/ so a clean checkout
+# builds the exact sources that produced the release images:
+#   GopFramebuffer     macOS NativeLegacyDisplay/NativeGOPPresenter path + r53 scaled-swap fix
+#   Adreno740          Adreno 735 kernel driver (same GPL-2.0 source as the UniXNU feed)
+#   AdrenoMetal        NativeMetal bridge driver (commit 68c292a533f10e10342b73b18da6a78baa68b244)
+#   AppleKeyStoreState macOS AKS / keybag state driver
+#   ArmDTPlatform      ArmDTPlatform with the PM power-tree changes
+[[source]]
+name = "GopFramebuffer"
+kind = "driver"
+local = "drivers/GopFramebuffer"
+
+[[source]]
+name = "Adreno740"
+kind = "driver"
+local = "drivers/Adreno740"
+
+[[source]]
+name = "AdrenoMetal"
+kind = "driver"
+local = "drivers/AdrenoMetal"
+
+[[source]]
+name = "AppleKeyStoreState"
+kind = "driver"
+local = "drivers/AppleKeyStoreState"
+
+[[source]]
+name = "ArmDTPlatform"
+kind = "driver"
+local = "drivers/ArmDTPlatform"
+
+[[source]]
+name = "IOStorageFamily"
+kind = "refer"
+git = "https://github.com/apple-oss-distributions/IOStorageFamily.git"
+ref = "main"
+commit = "7edb88fbae296fb7c8ce2f64e115e116e566d51c"
+
+# WCN7850 mainline WiFi stack (ath12k/mac80211/cfg80211 + Apple80211 board ABI).
+# The board build fetches this pinned commit and builds it through
+# scripts/build-ath12k-wifi.py.
+[[source]]
+name = "Ath12kWifi"
+kind = "driver"
+git = "https://github.com/UniXNU/Ath12kWifi.git"
+ref = "main"
+commit = "b5c542ab11c9341020e7ce4a008fe51d8c6d308c"
+
+[[source]]
+name = "QcomIris"
+kind = "driver"
+local = "drivers/QcomIris"

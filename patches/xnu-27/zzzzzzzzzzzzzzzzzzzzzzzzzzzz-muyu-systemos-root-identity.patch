@@ -1,0 +1,130 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index dbcb89f..3582dd1 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8145,6 +8145,57 @@ volatile int native_owner_cache_native_union = 0;
+ volatile dev_t native_owner_cache_selected_device = NODEV;
+ volatile dev_t native_owner_cache_mounted_device = NODEV;
+ char native_owner_cache_device_path[64];
++#if defined(XNU_OWNER_UNION_SYSTEMOS) && XNU_OWNER_UNION_SYSTEMOS
++volatile int native_owner_cache_rootfs_status = -1;
++volatile uint64_t native_owner_cache_rootfs_before = 0;
++volatile uint64_t native_owner_cache_rootfs_after = 0;
++
++/* The readonly SystemOS union has become rootvnode, but mount() does not give
++ * a union above '/' MNT_ROOTFS. Publish the real root mount's identity only
++ * after both original volume policies and the boot manifest have succeeded.
++ * Never apply this to a bindfs view, Data, or an unrelated APFS mount. */
++static int
++native_owner_cache_publish_rootfs(vnode_t original_root, vnode_t mounted_root,
++    dev_t expected_root, dev_t expected_cache, const char *volume)
++{
++	if (!original_root || !mounted_root || original_root == mounted_root ||
++	    mounted_root != rootvnode || !vnode_isvroot(original_root) || !vnode_isvroot(mounted_root)) {
++		return EAUTH;
++	}
++	mount_t lower = vnode_mount(original_root), upper = vnode_mount(mounted_root);
++	if (!lower || !upper || lower == upper || vnode_mountedhere(original_root) != upper ||
++	    strcmp(vfs_statfs(lower)->f_fstypename, "apfs") || strcmp(vfs_statfs(upper)->f_fstypename, "apfs") ||
++	    /* mnt_flag, not vfs_flags: on macOS vfs_flags hides MNT_UNION from the SystemOS union over the root. */
++	    (lower->mnt_flag & (MNT_RDONLY | MNT_ROOTFS)) != (MNT_RDONLY | MNT_ROOTFS) ||
++	    (upper->mnt_flag & (MNT_RDONLY | MNT_UNION)) != (MNT_RDONLY | MNT_UNION)) {
++		return EAUTH;
++	}
++	dev_t root_device = NODEV, cache_device = NODEV, selected = NODEV;
++	char device_path[64];
++	vnode_t device = vfs_devvp(lower);
++	if (device) {
++		root_device = vnode_specrdev(device);
++		vnode_put(device);
++	}
++	device = vfs_devvp(upper);
++	if (device) {
++		cache_device = vnode_specrdev(device);
++		vnode_put(device);
++	}
++	if (expected_root == NODEV || expected_cache == NODEV || expected_root == expected_cache ||
++	    root_device != expected_root || cache_device != expected_cache ||
++	    !native_verified_block_volume_device(volume, &selected, device_path, sizeof(device_path)) ||
++	    selected != cache_device || !native_verified_block_root_authorized(root_device) ||
++	    !native_verified_block_root_authorized(cache_device)) {
++		return EAUTH;
++	}
++	native_owner_cache_rootfs_before = upper->mnt_flag;
++	vfs_setflags(upper, MNT_ROOTFS);
++	native_owner_cache_rootfs_after = upper->mnt_flag;
++	return native_owner_cache_rootfs_after == (native_owner_cache_rootfs_before | MNT_ROOTFS) ? 0 : EAUTH;
++}
++#endif
++
+ void native_owner_cache_checkpoint(int, int);
+ __attribute__((noinline)) void
+ native_owner_cache_checkpoint(int status, int authorized)
+@@ -8258,7 +8309,6 @@ native_owner_cache_prepare(proc_t p, user_addr_t scratch, user_addr_t *envp)
+ #endif
+ 	native_owner_cache_stage = 6;
+ done:
+-	if (mounted_root) vnode_put(mounted_root);
+ 	int root_recheck = root_authorized && native_verified_block_root_authorized(root_device);
+ 	native_owner_cache_root_recheck = root_recheck;
+ 	if (!root_recheck) error = EAUTH;
+@@ -8267,6 +8317,16 @@ done:
+ 	    !native_owner_publish_boot_manifest(root_device, XNU_OWNER_ROOT_VOLUME_UUID,
+ 	        selected, volume)) error = EAUTH;
+ #endif
++#if defined(XNU_OWNER_UNION_SYSTEMOS) && XNU_OWNER_UNION_SYSTEMOS
++	if (!error && cache_authorized && root_recheck) {
++		native_owner_cache_rootfs_status = native_owner_cache_publish_rootfs(original_os_root, mounted_root,
++		    root_device, selected, volume);
++		printf("MUYU SYSTEMOS ROOTFS: status=%d before=%llx after=%llx\n",
++		    native_owner_cache_rootfs_status, (unsigned long long)native_owner_cache_rootfs_before,
++		    (unsigned long long)native_owner_cache_rootfs_after);
++		if (native_owner_cache_rootfs_status) error = native_owner_cache_rootfs_status;
++	}
++#endif
+ #if defined(XNU_OWNER_CACHE_STARTUP) && XNU_OWNER_CACHE_STARTUP
+ 	if (!error && cache_authorized && root_recheck) {
+ 		/* Original dyld bit 3 selects no ignition; the owner chain and actual
+@@ -8279,6 +8339,7 @@ done:
+ 	native_owner_cache_authorized = cache_authorized;
+ 	native_owner_cache_status = error;
+ 	native_owner_cache_checkpoint(error, cache_authorized);
++	if (mounted_root) vnode_put(mounted_root);
+ 	return error;
+ }
+ #endif
+@@ -10095,7 +10156,33 @@ load_init_program(proc_t p)
+ 	boot_progress_stage("SystemOS mount enter");
+ 	int cache_error = native_owner_cache_prepare(p, (user_addr_t)scratch_addr, &init_envp);
+ 	boot_progress_stage("SystemOS mount returned");
+-	if (cache_error) panic("offline owner SystemOS mount failed: %d", cache_error);
++	if (cache_error) {
++#if defined(XNU_OWNER_UNION_SYSTEMOS) && XNU_OWNER_UNION_SYSTEMOS
++		int rootfs = native_owner_cache_rootfs_status;
++#else
++		int rootfs = -2;
++#endif
++#if defined(XNU_OWNER_BOOT_MANIFEST) && XNU_OWNER_BOOT_MANIFEST
++		extern volatile int native_owner_boot_manifest_status;
++		int bootman = native_owner_boot_manifest_status;
++#else
++		int bootman = -2;
++#endif
++#if defined(XNU_OWNER_ROOT_AUDIT) && XNU_OWNER_ROOT_AUDIT
++		extern volatile int native_owner_root_accepted, native_owner_root_decision, native_owner_root_readonly;
++		extern volatile dev_t native_owner_root_mount_device;
++		int rootaccepted = native_owner_root_accepted, rootdec = native_owner_root_decision, rootro = native_owner_root_readonly;
++		unsigned rootdev = (unsigned)native_owner_root_mount_device;
++#else
++		int rootaccepted = -1, rootdec = -1, rootro = -1;
++		unsigned rootdev = 0;
++#endif
++		panic("offline owner SystemOS mount failed: %d stage=%d mount=%d auth=%d ro=%d union=%d rcheck=%d rfs=%d sel=%x mnt=%x bootman=%d rootacc=%d rootdec=%d rootro=%d rootdev=%x path=%s",
++		    cache_error, native_owner_cache_stage, native_owner_cache_mount_status, native_owner_cache_authorized,
++		    native_owner_cache_readonly, native_owner_cache_native_union, native_owner_cache_root_recheck,
++		    rootfs, (unsigned)native_owner_cache_selected_device, (unsigned)native_owner_cache_mounted_device,
++		    bootman, rootaccepted, rootdec, rootro, rootdev, native_owner_cache_device_path);
++	}
+ #endif
+ #if defined(XNU_OWNER_DATA_MOUNT) && XNU_OWNER_DATA_MOUNT
+ 	boot_progress_stage("Data mount enter");

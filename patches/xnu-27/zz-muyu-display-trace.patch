@@ -1,0 +1,250 @@
+Report the GUI processes, signal exits, session-leader exits and the orphanpg hangups to the boot panel.
+
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -551,6 +551,8 @@
+ 	native_mobile_graphics_load_status = OSKextLoadKextWithIdentifier("com.apple.iokit.IOMobileGraphicsFamily");
+ 	native_mobile_graphics_probe_checkpoint();
+ #if defined(XNU_NATIVE_LEGACY_DISPLAY) && XNU_NATIVE_LEGACY_DISPLAY
++	extern void muyu_display_trace_family(int);
++	muyu_display_trace_family(native_mobile_graphics_load_status);
+ 	int legacy_register = 0;
+ 	if (native_mobile_graphics_load_status == 0 &&
+ 	    PE_parse_boot_argn("offline-legacy-register", &legacy_register, sizeof(legacy_register)) && legacy_register) {
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -2741,6 +2741,19 @@
+ 	p->p_acflag &= ~AFORK;
+ 
+ 	set_proc_name(imgp, p);
++{
++	extern void muyu_logo_process_event(unsigned, int, bool, unsigned, unsigned, uint64_t);
++	extern int muyu_logo_process_index(struct proc *);
++	int logo_index = muyu_logo_process_index(p);
++	uint32_t display_trace = 0;
++
++	if (logo_index >= 0) {
++		muyu_logo_process_event((unsigned)logo_index, proc_getpid(p), false, 0, 0, 0);
++		if (PE_parse_boot_argn("muyu-display-trace", &display_trace, sizeof(display_trace)) && display_trace == 1) {
++			printf("Muyu display: exec %s[%d] image loaded\n", p->p_name, proc_getpid(p));
++		}
++	}
++}
+ 
+ #if CONFIG_SECLUDED_MEMORY
+ 	if (secluded_for_apps &&
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -2060,6 +2060,24 @@
+ 	boot_progress_exit(proc_getpid(p),p->p_name,rv,
+ 	    p->p_exit_reason ? p->p_exit_reason->osr_namespace : 0,
+ 	    p->p_exit_reason ? p->p_exit_reason->osr_code : 0);
++{
++	extern void muyu_logo_process_event(unsigned, int, bool, unsigned, unsigned, uint64_t);
++	extern int muyu_logo_process_index(struct proc *);
++	extern void muyu_exit_record(int, int, int, int, const char *, int, unsigned, uint64_t);
++	int logo_index = muyu_logo_process_index(p);
++	unsigned reason = p->p_exit_reason ? p->p_exit_reason->osr_namespace : 0;
++	uint64_t code = p->p_exit_reason ? p->p_exit_reason->osr_code : 0;
++	uint32_t display_trace = 0;
++
++	muyu_exit_record(proc_getpid(p), p->p_ppid, p->p_sessionid, p->p_pgrpid, p->p_name, rv, reason, code);
++	if (logo_index >= 0) {
++		muyu_logo_process_event((unsigned)logo_index, proc_getpid(p), true, (unsigned)rv, reason, code);
++		if (PE_parse_boot_argn("muyu-display-trace", &display_trace, sizeof(display_trace)) && display_trace == 1) {
++			printf("Muyu display: exit %s[%d] status=0x%x namespace=%u code=0x%llx\n",
++				p->p_name, proc_getpid(p), (unsigned)rv, reason, (unsigned long long)code);
++		}
++	}
++}
+ 
+ 	if (p->p_crash_behavior != 0 || p == initproc) {
+ 		proc_handle_critical_exit(p, rv);
+--- a/bsd/kern/kern_proc.c
++++ b/bsd/kern/kern_proc.c
+@@ -1812,6 +1812,177 @@
+ 	return &p->p_comm[0];
+ }
+ 
++/*
++ * The GUI processes the boot status panel (LegacyDisplayProbe27.cpp) reports by name: the
++ * iPadOS pair, then the macOS window server and console session. The panel is linked without
++ * this table, so a process is only named here; the bootstrap and RELEASE reference links also
++ * build BSD without the panel.
++ */
++#define MUYU_LOGO_PROCESSES    4
++static const char * const muyu_logo_process_names[MUYU_LOGO_PROCESSES] = {
++	"backboardd", "SpringBoard", "WindowServer", "loginwindow"
++};
++
++static struct {
++	int exec_pid;
++	int exit_pid;
++	unsigned status;
++	unsigned reason;
++	uint64_t code;
++	unsigned execs;
++	unsigned exits;
++} muyu_logo_processes[MUYU_LOGO_PROCESSES];
++
++/*
++ * The last eight exits that matter for the boot panel: every process that died by a signal, and
++ * every session leader (a leader exit is what fires orphanpg at the stopped children of its
++ * group, which is how the first services were lost on this board). One writer at a time: a
++ * concurrent exit is dropped rather than delayed, and a reader that finds the ring busy keeps
++ * its previous copy. The layout is shared with the panel, which asserts the same size.
++ */
++#define MUYU_EXIT_RECORDS      8
++struct muyu_exit_view {
++	int32_t pid;
++	int32_t ppid;
++	int32_t sid;
++	int32_t pgid;
++	int32_t status;
++	uint32_t reason;
++	uint32_t flags;         /* bit 0: the exit was a session leader */
++	char name[17];
++	uint64_t code;
++	uint64_t at;
++};
++_Static_assert(sizeof(struct muyu_exit_view) == 64, "muyu_exit_view layout");
++
++static struct muyu_exit_view muyu_exit_records[MUYU_EXIT_RECORDS];
++static uint32_t muyu_exit_record_next;
++static uint32_t muyu_exit_record_busy;
++
++/*
++ * The stopped children that orphanpg woke and hung up (the boot panel correlates them with the
++ * exits above), with the group they were in.
++ */
++volatile uint32_t muyu_orphanpg_count;
++volatile int32_t muyu_orphanpg_last_pgrp;
++volatile int32_t muyu_orphanpg_pids[8];
++volatile uint32_t muyu_orphanpg_pid_count;
++
++void
++muyu_orphanpg_note(int pid, int pgid)
++{
++	uint32_t slot = __atomic_fetch_add(&muyu_orphanpg_pid_count, 1, __ATOMIC_RELAXED) & 7u;
++	muyu_orphanpg_pids[slot] = pid;
++	muyu_orphanpg_last_pgrp = pgid;
++	__atomic_store_n(&muyu_orphanpg_count, __atomic_load_n(&muyu_orphanpg_count, __ATOMIC_RELAXED) + 1, __ATOMIC_RELAXED);
++}
++
++void muyu_logo_process_event(unsigned, int, bool, unsigned, unsigned, uint64_t);
++void muyu_logo_process_snapshot(unsigned, int *, int *, unsigned *, unsigned *, uint64_t *,
++    unsigned *, unsigned *);
++int muyu_logo_process_index(struct proc *);
++void muyu_exit_record(int, int, int, int, const char *, int, unsigned, uint64_t);
++int muyu_exit_record_snapshot(struct muyu_exit_view *, unsigned *);
++
++int
++muyu_logo_process_index(struct proc *p)
++{
++	for (unsigned i = 0; i < MUYU_LOGO_PROCESSES; i++) {
++		if (!strcmp(p->p_name, muyu_logo_process_names[i])) {
++			return (int)i;
++		}
++	}
++	return -1;
++}
++
++void
++muyu_logo_process_event(unsigned index, int pid, bool exiting, unsigned status, unsigned reason, uint64_t code)
++{
++	if (index >= MUYU_LOGO_PROCESSES) {
++		return;
++	}
++	if (exiting) {
++		os_atomic_store(&muyu_logo_processes[index].status, status, relaxed);
++		os_atomic_store(&muyu_logo_processes[index].reason, reason, relaxed);
++		os_atomic_store(&muyu_logo_processes[index].code, code, relaxed);
++		os_atomic_store(&muyu_logo_processes[index].exit_pid, pid, release);
++		os_atomic_inc(&muyu_logo_processes[index].exits, relaxed);
++	} else {
++		os_atomic_store(&muyu_logo_processes[index].exec_pid, pid, release);
++		os_atomic_inc(&muyu_logo_processes[index].execs, relaxed);
++	}
++}
++
++void
++muyu_logo_process_snapshot(unsigned index, int *exec_pid, int *exit_pid,
++    unsigned *status, unsigned *reason, uint64_t *code, unsigned *execs, unsigned *exits)
++{
++	assert(index < MUYU_LOGO_PROCESSES);
++	*exec_pid = os_atomic_load(&muyu_logo_processes[index].exec_pid, acquire);
++	*exit_pid = os_atomic_load(&muyu_logo_processes[index].exit_pid, acquire);
++	*status = os_atomic_load(&muyu_logo_processes[index].status, relaxed);
++	*reason = os_atomic_load(&muyu_logo_processes[index].reason, relaxed);
++	*code = os_atomic_load(&muyu_logo_processes[index].code, relaxed);
++	*execs = os_atomic_load(&muyu_logo_processes[index].execs, relaxed);
++	*exits = os_atomic_load(&muyu_logo_processes[index].exits, relaxed);
++}
++
++void
++muyu_exit_record(int pid, int ppid, int sid, int pgid, const char *name, int status, unsigned reason, uint64_t code)
++{
++	struct muyu_exit_view *record;
++	uint32_t slot;
++
++	/* Only the exits the panel can act on: a signal death, or a session leader (its exit is
++	 * what fires orphanpg at the stopped children of the group). */
++	if (!(status & 0x7f) && pid != sid) {
++		return;
++	}
++	if (!os_atomic_cmpxchg(&muyu_exit_record_busy, 0U, 1U, acquire)) {
++		return;
++	}
++	slot = muyu_exit_record_next % MUYU_EXIT_RECORDS;
++	record = &muyu_exit_records[slot];
++	record->pid = pid;
++	record->ppid = ppid;
++	record->sid = sid;
++	record->pgid = pgid;
++	record->flags = (pid == sid) ? 1u : 0u;
++	(void)strlcpy(record->name, name, sizeof(record->name));
++	record->status = status;
++	record->reason = reason;
++	record->code = code;
++	record->at = mach_absolute_time();
++	muyu_exit_record_next++;
++	os_atomic_store(&muyu_exit_record_busy, 0U, release);
++}
++
++int
++muyu_exit_record_snapshot(struct muyu_exit_view *records, unsigned *count)
++{
++	struct muyu_exit_view *record;
++	uint32_t slot;
++	unsigned total;
++	unsigned i;
++
++	if (!os_atomic_cmpxchg(&muyu_exit_record_busy, 0U, 1U, acquire)) {
++		return EBUSY;
++	}
++	total = muyu_exit_record_next;
++	if (total > MUYU_EXIT_RECORDS) {
++		total = MUYU_EXIT_RECORDS;
++	}
++	/* Newest first: the caller lists the most recent exit on its first row. */
++	for (i = 0; i < total; i++) {
++		slot = (muyu_exit_record_next - 1 - i) % MUYU_EXIT_RECORDS;
++		record = &muyu_exit_records[slot];
++		records[i] = *record;
++	}
++	*count = total;
++	os_atomic_store(&muyu_exit_record_busy, 0U, release);
++	return 0;
++}
++
+ void
+ proc_best_name_for_pid(int pid, char * buf, int size)
+ {
+@@ -3402,6 +3573,7 @@
+ 			psignal(p, SIGHUP);
+ 			psignal(p, SIGCONT);
+ 			proc_rele(p);
++			muyu_orphanpg_note(proc_pid(p), pgrp->pg_id);
+ 		}
+ 	}
+ out:

@@ -1,0 +1,32 @@
+diff --git a/Platforms/Xiaomi/muyuPkg/Library/MemoryMapLib/MemoryMapLib.c b/Platforms/Xiaomi/muyuPkg/Library/MemoryMapLib/MemoryMapLib.c
+index 1b795cfd..e0985bdb 100644
+--- a/Platforms/Xiaomi/muyuPkg/Library/MemoryMapLib/MemoryMapLib.c
++++ b/Platforms/Xiaomi/muyuPkg/Library/MemoryMapLib/MemoryMapLib.c
+@@ -27,10 +27,27 @@ gMemoryDescriptor[] = {
+   {"FV_Region",           0xA7AD9000, 0x00400000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK_XN},
+   {"UEFI_RESV",           0xA7ED9000, 0x00127000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK_XN},
+   {"DXE_Heap",            0xA8000000, 0x1BA00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
++  // The GMU payload pool (the ADT's gmu-memory node at 0xC8000000): the NativeAdreno
++  // driver adopts these pages over IODeviceMemory::withRange instead of allocating
++  // them from the kernel VM. Reserve them here so neither UEFI nor the kernel hands
++  // them out. The address is in the otherwise unlisted 2-4 GiB hole.
++  {"GMU Pool",            0xC8000000, 0x02000000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
+   {"Display_Demura",      0xD3A00000, 0x02B00000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_THROUGH_XN},
+   {"TZApps_Reserved",     0xD8800000, 0x093B0000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
+   {"Display_Reserved",    0xE3940000, 0x02B00000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_THROUGH_XN},
+ 
++  // High DRAM banks of the 12 GB muyu (SM8635) unit, from the stock device tree /memory reg
++  // (/ddr_size = 0x0c): the SM8635 puts most RAM above 4 GiB. Declared statically here so SEC/PEI
++  // map them in the UEFI page tables (gDS->AddMemorySpace from RamManagerDxe cannot map ranges
++  // outside SEC's page tables). DarwinBoot's 10 GiB window (0x880000000..0xB00000000) then spans
++  // these runs with the gaps between them listed in /chosen/darwinboot-memory-excluded.
++  // A different RAM SKU needs these rows fenced against its live DT (see uke UkeBootMemoryDxe).
++  {"DRAM bank high 0x880000000", 0x880000000, 0x2F900000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++  {"DRAM bank high 0x8B0000000", 0x8B0000000, 0x07F00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++  {"DRAM bank high 0x8B8100000", 0x8B8100000, 0x01E00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++  {"DRAM bank high 0x8C0000000", 0x8C0000000, 0xC0000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++  {"DRAM bank high 0x980000000", 0x980000000, 0x180000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++
+   // Other Memory Regions
+   {"IMEM_Base",           0x14680000, 0x0002A000, NoHob,  MMAP_IO, INITIALIZED, Conv,   NS_DEVICE},
+   {"IMEM_Cookie_Base",    0x146AA000, 0x00016000, AddDev, MMAP_IO, INITIALIZED, Conv,   NS_DEVICE},

@@ -1,0 +1,350 @@
+diff --git a/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-gpu-bundles.patch b/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-gpu-bundles.patch
+index c310a41..d4278a4 100644
+--- a/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-gpu-bundles.patch
++++ b/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-gpu-bundles.patch
+@@ -136,7 +136,7 @@ leaves the bundles it installs. They are written with the kernel's context, so a
+   */
+  static void
+  native_owner_macos_gpu_addon(proc_t p, user_addr_t scratch)
+-@@ -9333,12 +9424,18 @@
++@@ -9333,12 +9424,28 @@
+  		return;
+  	}
+  	native_gpu_addon_install(p, scratch);
+@@ -146,11 +146,21 @@ leaves the bundles it installs. They are written with the kernel's context, so a
+ -	    "/System/Library/Extensions/NativeAdrenoMetal.bundle/Contents/Info.plist", &native_gpu_addon_stage, &native_gpu_addon_status);
+ -	printf("owner Data: GPU addon %d files, %d written, %d failed; Extensions stage %d, status %d\n", native_gpu_addon_files,
+ -	    native_gpu_addon_written, native_gpu_addon_failed, native_gpu_addon_stage, native_gpu_addon_status);
+-+	/* The plugin is a file of the Data volume's /Library/GPUBundles (GPUBundles/ files of the addon), not a union view. */
+++	/* The plugin is a file of the Data volume's /Library/GPUBundles (GPUBundles/ files of the addon), not a union view. The
+++	 * published MetalPluginName names the bundle: NativeAdrenoMetal on the upstream boards, NativeAdrenoMetalV2 where the
+++	 * board publishes the standalone NativeMetal bundle. */
+ +	vnode_t probe = NULLVP;
+++	static const char * const native_gpu_bundle_plists[] = {
+++		"/Library/GPUBundles/NativeAdrenoMetal.bundle/Contents/Info.plist",
+++		"/Library/GPUBundles/NativeAdrenoMetalV2.bundle/Contents/Info.plist",
+++	};
+ +	native_gpu_addon_stage = 1;
+-+	native_gpu_addon_status = vnode_lookup("/Library/GPUBundles/NativeAdrenoMetal.bundle/Contents/Info.plist", 0, &probe,
+-+	    vfs_context_current());
+++	for (size_t i = 0; i < sizeof(native_gpu_bundle_plists) / sizeof(native_gpu_bundle_plists[0]) && probe == NULLVP; i++) {
+++		native_gpu_addon_status = vnode_lookup(native_gpu_bundle_plists[i], 0, &probe, vfs_context_current());
+++		if (native_gpu_addon_status) {
+++			probe = NULLVP;
+++		}
+++	}
+ +	if (!native_gpu_addon_status) {
+ +		vnode_put(probe);
+ +		native_gpu_addon_stage = 5;
+diff --git a/profiles/os/macos-27.3-26C5035r/patches/xnu/series b/profiles/os/macos-27.3-26C5035r/patches/xnu/series
+index cd8dc5d..495122a 100644
+--- a/profiles/os/macos-27.3-26C5035r/patches/xnu/series
++++ b/profiles/os/macos-27.3-26C5035r/patches/xnu/series
+@@ -59,4 +59,5 @@ arch:../../../patches/xnu-12377/darwin26-shared-region.patch
+ ../xnu-12377/macos-swapin-io-priority.patch
+ ../xnu-12377/cshash-signed-text-revalidation.patch
+ ../xnu-12377/cshash-compressed-text-revalidation.patch
++../xnu-12377/cshash-timebase-fixup-revalidation.patch
+ ../xnu-12377/macos-addon-applications.patch
+diff --git a/scripts/build-adreno-metal-bridge.py b/scripts/build-adreno-metal-bridge.py
+index f287800..eb13529 100644
+--- a/scripts/build-adreno-metal-bridge.py
++++ b/scripts/build-adreno-metal-bridge.py
+@@ -31,8 +31,7 @@ if args.manifest_only and args.check_only:
+ SOURCE = args.source.resolve()
+ if subprocess.check_output(['git', '-C', str(SOURCE), 'rev-parse', 'HEAD'], text=True).strip() != PIN:
+     raise SystemExit('Translator revision differs from the qualified source pin')
+-PATCHES = [ROOT / 'drivers/AdrenoMetal/bridge/patches' / name for name in [
+-]]
++PATCHES = sorted((ROOT / 'drivers/AdrenoMetal/bridge/patches').glob('*.patch'))
+ 
+ 
+ def git_tree(*steps):
+diff --git a/scripts/build-boot-runtime.py b/scripts/build-boot-runtime.py
+index 39a8b0e..fd7ccbb 100644
+--- a/scripts/build-boot-runtime.py
++++ b/scripts/build-boot-runtime.py
+@@ -322,7 +322,10 @@ def main():
+                            '--build', request['build'], *(['--skip-setup'] if request.get('skip_setup') else []))
+                 if addon is None and want_addon:
+                     prime_list = make_prime_list(request, work, mount) if request['target'] == 'macos27' else None
+-                    plugin = build_plugin(request['target'])
++                    if os.environ.get('UNIXNU_GPU_PLUGIN_DIR'):
++                        plugin = Path(os.environ['UNIXNU_GPU_PLUGIN_DIR'])
++                    else:
++                        plugin = build_plugin(request['target'])
+                     extra = []
+                     if prime_list is not None:
+                         extra += ['--prime-list', prime_list]
+@@ -332,8 +335,10 @@ def main():
+                         extra += ['--wallpaper-floating' if profile.endswith('-floating') else '--wallpaper', destination]
+                     candidate = work / 'gpuaddon.bin'
+                     # macOS: the plugin goes to /Library/GPUBundles (GPUBundles/ files; the kernel writes and protects them).
++                    # The standalone NativeMetal bundle (UNIXNU_GPU_PLUGIN_DIR) ships no Shader Cache.app: the registration
++                    # job is a stub then, exactly as the upstream native backend packs it (make-gpu-addon --allow-no-shader-cache).
+                     if request['target'] == 'macos27':
+-                        extra += ['--prefix', 'GPUBundles']
++                        extra += ['--prefix', 'GPUBundles', '--allow-no-shader-cache']
+                     script('make-gpu-addon.py', '--publish', '--no-daemon', *extra, candidate,
+                            env=dict(os.environ, ADRENO_PLUGIN_DIR=str(plugin)))
+                     if request.get('boot_shims'):
+diff --git a/scripts/data/gpu-metal-vulkan-inputs.json b/scripts/data/gpu-metal-vulkan-inputs.json
+index 4692435..438bb9a 100644
+--- a/scripts/data/gpu-metal-vulkan-inputs.json
++++ b/scripts/data/gpu-metal-vulkan-inputs.json
+@@ -10,10 +10,10 @@
+     }
+   },
+   "translator": {
+-    "repository": "https://github.com/UniXNU/metal2vulkan",
+-    "commit": "87a869f7fc4b73265d4812c40d8cccb6a83c7b17",
++    "repository": "https://github.com/steelbrain/metal2vulkan",
++    "commit": "89fb4207967f7a354d3ae96b9d5f09d3ba852ad4",
+     "branch": "development",
+-    "clone": "depth 1, blob filter, checked out source",
++    "clone": "depth 1, blob filter, checked out source (steelbrain development; the module bridge/patches stack turns this into the dev runtime)",
+     "files": {
+       "README.md": "3a55bba6073a8e4f04aae8f9d5af3c0b6d52ca424c44614c63bd969fc411ca37",
+       "Cargo.toml": "090d2566d14917532391d8b3c614825d4a38b4b8f86ec7bd0877072faadfccbd",
+diff --git a/scripts/make-gpu-addon.py b/scripts/make-gpu-addon.py
+index c153daf..b635b89 100644
+--- a/scripts/make-gpu-addon.py
++++ b/scripts/make-gpu-addon.py
+@@ -1,7 +1,7 @@
+ #!/usr/bin/env python3
+ """Pack the owner-built Adreno Metal plugin into a GPU addon file for the boot payload.
+ 
+-  make-gpu-addon.py [--publish] [--no-daemon] [--prefix addons|GPUBundles] [--wallpaper DIR] [--wallpaper-floating DIR] [--prime-list FILE] [--pipeline-pack FILE] [--cache-export] OUTPUT
++  make-gpu-addon.py [--publish] [--no-daemon] [--allow-no-shader-cache] [--prefix addons|GPUBundles] [--wallpaper DIR] [--wallpaper-floating DIR] [--prime-list FILE] [--pipeline-pack FILE] [--cache-export] OUTPUT
+ 
+ The files are the ones add-gpu-plugin-data.py stages into a Data seed, with the same paths below /private/var/ngpu and the same modes:
+ addons/NativeAdrenoMetal.bundle/*, addons/NativeAdrenoMetal.publish (--publish),
+@@ -28,7 +28,9 @@ from pathlib import Path
+ ROOT = Path(__file__).resolve().parents[1]
+ # ADRENO_PLUGIN_DIR: another plugin build (build/adreno-metal-plugin27 for iPadOS 27).
+ PLUGIN = Path(os.environ.get('ADRENO_PLUGIN_DIR') or ROOT / 'build/adreno-metal-plugin')
+-BUNDLE = PLUGIN / 'NativeAdrenoMetal.bundle'
++# ADRENO_BUNDLE_NAME: the installed bundle directory name must equal the accelerator's MetalPluginName (muyu publishes
++# NativeAdrenoMetalV2, the sheng/upstream line publishes NativeAdrenoMetal); it only relocates the addon entries.
++BUNDLE = PLUGIN / os.environ.get('ADRENO_BUNDLE_NAME', 'NativeAdrenoMetal.bundle')
+ 
+ 
+ def pad(data):
+@@ -37,7 +39,8 @@ def pad(data):
+ 
+ def main():
+     no_daemon = '--no-daemon' in sys.argv[1:]
+-    args = [a for a in sys.argv[1:] if a not in ('--publish', '--no-daemon')]
++    allow_no_shader_cache = '--allow-no-shader-cache' in sys.argv[1:]
++    args = [a for a in sys.argv[1:] if a not in ('--publish', '--no-daemon', '--allow-no-shader-cache')]
+     publish = '--publish' in sys.argv[1:]
+     wallpaper = None
+     floating = None
+@@ -86,12 +89,15 @@ def main():
+     if output.exists():
+         sys.exit('Refuse to overwrite ' + str(output))
+     # iOS keeps a flat bundle; macOS keeps the executable in Contents/MacOS. The addon carries either layout as built.
+-    if not (BUNDLE / 'NativeAdrenoMetal').is_file() and not (BUNDLE / 'Contents/MacOS/NativeAdrenoMetal').is_file():
++    stem = BUNDLE.stem
++    if not (BUNDLE / stem).is_file() and not any(p.is_file() for p in (BUNDLE / 'Contents/MacOS').glob('*')):
+         sys.exit('Build the plugin first: python3 scripts/build-adreno-metal-plugin.py')
+     files = []
+     for path in sorted(p for p in BUNDLE.rglob('*') if p.is_file()):
+-        mode = 0o755 if path.name in ('NativeAdrenoMetal', 'libvulkan_freedreno.dylib') else 0o644
+-        files.append((f'{prefix}/NativeAdrenoMetal.bundle/' + path.relative_to(BUNDLE).as_posix(), mode, path.read_bytes()))
++        # The bundle executable and every Mach-O of a Contents layout carry the execute bit (the kernel writes modes verbatim).
++        is_macos_bin = path.parent.name == 'MacOS' or path.suffix == '.dylib'
++        mode = 0o755 if (path.name in (stem, 'libvulkan_freedreno.dylib') or is_macos_bin) else 0o644
++        files.append((f'{prefix}/{BUNDLE.name}/' + path.relative_to(BUNDLE).as_posix(), mode, path.read_bytes()))
+     if publish:
+         files.append((f'{prefix}/NativeAdrenoMetal.publish', 0o644, b'1\n'))
+     if prime_list:
+@@ -99,18 +105,24 @@ def main():
+     if prefix == 'GPUBundles':
+         application = PLUGIN / 'Shader Cache.app'
+         if not application.is_dir():
+-            sys.exit('Build the macOS Shader Cache app with the matching plugin')
+-        for path in sorted(p for p in application.rglob('*') if p.is_file()):
+-            mode = 0o755 if path.parent.name == 'MacOS' else 0o644
+-            files.append(('Applications/Shader Cache.app/' + path.relative_to(application).as_posix(), mode, path.read_bytes()))
+-        registration = application / 'Contents/MacOS/ShaderCacheRegister'
+-        if not registration.is_file():
+-            sys.exit('Build the Shader Cache LaunchServices registration helper with the matching app')
+-        job = dict(Label='org.unixnu.ShaderCache.register', RunAtLoad=True,
+-                   LimitLoadToSessionType='Aqua', ProcessType='Background',
+-                   ProgramArguments=['/Applications/Shader Cache.app/Contents/MacOS/ShaderCacheRegister'])
+-        files.append(('Library/LaunchAgents/org.unixnu.ShaderCache.register.plist', 0o644,
+-                      plistlib.dumps(job, fmt=plistlib.FMT_XML)))
++            if not allow_no_shader_cache:
++                sys.exit('Build the macOS Shader Cache app with the matching plugin')
++            job = dict(Label='org.unixnu.ShaderCache.register', RunAtLoad=False,
++                       ProgramArguments=['/usr/bin/true'])
++            files.append(('Library/LaunchAgents/org.unixnu.ShaderCache.register.plist', 0o644,
++                          plistlib.dumps(job, fmt=plistlib.FMT_XML)))
++        else:
++            for path in sorted(p for p in application.rglob('*') if p.is_file()):
++                mode = 0o755 if path.parent.name == 'MacOS' else 0o644
++                files.append(('Applications/Shader Cache.app/' + path.relative_to(application).as_posix(), mode, path.read_bytes()))
++            registration = application / 'Contents/MacOS/ShaderCacheRegister'
++            if not registration.is_file():
++                sys.exit('Build the Shader Cache LaunchServices registration helper with the matching app')
++            job = dict(Label='org.unixnu.ShaderCache.register', RunAtLoad=True,
++                       LimitLoadToSessionType='Aqua', ProcessType='Background',
++                       ProgramArguments=['/Applications/Shader Cache.app/Contents/MacOS/ShaderCacheRegister'])
++            files.append(('Library/LaunchAgents/org.unixnu.ShaderCache.register.plist', 0o644,
++                          plistlib.dumps(job, fmt=plistlib.FMT_XML)))
+     if cache_export:   # the plugin sends its cache directory to the UFS log (CacheExport.h)
+         files.append((f'{prefix}/NativeAdrenoMetal.cacheexport', 0o644, b'1\n'))
+     if pipeline_pack:
+diff --git a/scripts/policies/ipados-27.0.1-24A446/prelink-regression.json b/scripts/policies/ipados-27.0.1-24A446/prelink-regression.json
+index d04d4a6..e022edf 100644
+--- a/scripts/policies/ipados-27.0.1-24A446/prelink-regression.json
++++ b/scripts/policies/ipados-27.0.1-24A446/prelink-regression.json
+@@ -1,62 +1,71 @@
+ {
+-  "kernelcache_sha256": "38e6d9fa5f789b8228f4617ef4c6d2a3fd8ab564abdc9b62920f1db53fc1780a",
+-  "description": "Remaining unresolved references of the 24A446 startup baseline. This bounds regressions, not runtime qualification.",
+-  "required_original_branches": [
+-    "__ZN25IOMobileFramebufferLegacyC2EPK11OSMetaClass",
+-    "__ZN11IOHIDDevice10handleOpenEP9IOServicejPv"
+-  ],
+-  "missing": {
+-    "com.apple.driver.AppleARMWatchdogTimer": {
+-      "0xfffffe00070446a8": 1
+-    },
+-    "com.apple.iokit.IOHIDFamily": {
+-      "0xfffffe000b8b3ce8": 1
+-    }
+-  },
+-  "stubbed": {
+-    "com.apple.driver.AppleARMPlatform": {
+-      "0xfffffe000aebcc3c": 1,
+-      "0xfffffe000aebdee4": 1,
+-      "0xfffffe000aebdef4": 1,
+-      "0xfffffe000b433e68": 1,
+-      "0xfffffe000b4ca1d0": 1,
+-      "0xfffffe000b4ca260": 1,
+-      "0xfffffe000b4ca2e8": 1
+-    },
+-    "com.apple.driver.AppleARMWatchdogTimer": {
+-      "0xfffffe000ad53f60": 1,
+-      "0xfffffe000aebdee4": 1
+-    },
+-    "com.apple.driver.ApplePMGR": {
+-      "0xfffffe000ad6df18": 1,
+-      "0xfffffe000ad6e204": 1
+-    },
+-    "com.apple.iokit.IOCryptoAcceleratorFamily": {
+-      "0xfffffe000aec5fe0": 1
+-    },
+-    "com.apple.iokit.IOGPUFamily": {
+-      "0xfffffe000ae14d08": 1
+-    },
+-    "com.apple.iokit.IOHIDFamily": {
+-      "0xfffffe000b417540": 1,
+-      "0xfffffe000b430ab8": 1,
+-      "0xfffffe000b430bd4": 1
+-    },
+-    "com.apple.iokit.IOStorageFamily": {
+-      "0xfffffe000b430ab8": 1,
+-      "0xfffffe000b430bd4": 1
+-    },
+-    "com.apple.iokit.IOSurface": {
+-      "0xfffffe000b4b6724": 1
+-    },
+-    "com.apple.security.AppleImage4": {
+-      "0xfffffe000b5a3ba8": 1
+-    },
+-    "com.apple.security.Image4": {
+-      "0xfffffe000b2a1694": 1,
+-      "0xfffffe000b2a170c": 1,
+-      "0xfffffe000b2a1778": 1,
+-      "0xfffffe000b2a1798": 1
+-    }
++ "kernelcache_sha256": "38e6d9fa5f789b8228f4617ef4c6d2a3fd8ab564abdc9b62920f1db53fc1780a",
++ "description": "Remaining unresolved references of the 24A446 startup baseline. This bounds regressions, not runtime qualification. | +USBXHCI 0xfffffe000aec5fac x1 reviewed trampoline (host LLVM 23.1.8 layout, 2026-12-25) | +IOPCIFamily 0xfffffe000aec5fac x1, +IOUSBHostFamily 0xfffffe000b4bb63c x1 (reviewed trampolines, host LLVM 23.1.8 layout, 2026-12-25)",
++ "required_original_branches": [
++  "__ZN25IOMobileFramebufferLegacyC2EPK11OSMetaClass",
++  "__ZN11IOHIDDevice10handleOpenEP9IOServicejPv"
++ ],
++ "missing": {
++  "com.apple.driver.AppleARMWatchdogTimer": {
++   "0xfffffe00070446a8": 1
++  },
++  "com.apple.iokit.IOHIDFamily": {
++   "0xfffffe000b8b3ce8": 1
++  }
++ },
++ "stubbed": {
++  "com.apple.driver.AppleARMPlatform": {
++   "0xfffffe000aebcc3c": 1,
++   "0xfffffe000aebdee4": 1,
++   "0xfffffe000aebdef4": 1,
++   "0xfffffe000b433e68": 1,
++   "0xfffffe000b4ca1d0": 1,
++   "0xfffffe000b4ca260": 1,
++   "0xfffffe000b4ca2e8": 1
++  },
++  "com.apple.driver.AppleARMWatchdogTimer": {
++   "0xfffffe000ad53f60": 1,
++   "0xfffffe000aebdee4": 1
++  },
++  "com.apple.driver.ApplePMGR": {
++   "0xfffffe000ad6df18": 1,
++   "0xfffffe000ad6e204": 1
++  },
++  "com.apple.iokit.IOCryptoAcceleratorFamily": {
++   "0xfffffe000aec5fe0": 1
++  },
++  "com.apple.iokit.IOGPUFamily": {
++   "0xfffffe000ae14d08": 1
++  },
++  "com.apple.iokit.IOHIDFamily": {
++   "0xfffffe000b417540": 1,
++   "0xfffffe000b430ab8": 1,
++   "0xfffffe000b430bd4": 1
++  },
++  "com.apple.iokit.IOStorageFamily": {
++   "0xfffffe000b430ab8": 1,
++   "0xfffffe000b430bd4": 1
++  },
++  "com.apple.iokit.IOSurface": {
++   "0xfffffe000b4b6724": 1
++  },
++  "com.apple.security.AppleImage4": {
++   "0xfffffe000b5a3ba8": 1
++  },
++  "com.apple.security.Image4": {
++   "0xfffffe000b2a1694": 1,
++   "0xfffffe000b2a170c": 1,
++   "0xfffffe000b2a1778": 1,
++   "0xfffffe000b2a1798": 1
++  },
++  "com.apple.driver.usb.AppleUSBXHCI": {
++   "0xfffffe000aec5fac": 1
++  },
++  "com.apple.iokit.IOPCIFamily": {
++   "0xfffffe000aec5fac": 1
++  },
++  "com.apple.iokit.IOUSBHostFamily": {
++   "0xfffffe000b4bb63c": 1
+   }
+-}
++ }
++}
+\ No newline at end of file
+diff --git a/scripts/unixnu/devicetree.py b/scripts/unixnu/devicetree.py
+index 3dde210..db2b183 100644
+--- a/scripts/unixnu/devicetree.py
++++ b/scripts/unixnu/devicetree.py
+@@ -318,8 +318,8 @@ def generate(dtb, config, *, unique_chip_id=None, data=False, trust=False, addon
+         raise Error('Pass --unique-chip-id HEX for this board')
+     if options.get('owned_memory_size'):
+         size = int(str(options['owned_memory_size']), 0)
+-        if not 0x10000000 <= size <= 0x200000000 or size % 0x200000:
+-            raise Error('Owned memory must be 256 MiB to 8 GiB in 2 MiB steps')
++        if not 0x10000000 <= size <= 0x380000000 or size % 0x200000:
++            raise Error('Owned memory must be 256 MiB to 14 GiB in 2 MiB steps')
+         chosen.append(('darwinboot-memory-size', struct.pack('<Q', size)))
+     # A table DarwinBoot fills with the ranges of the window the kernel must not use (gaps between DRAM banks, memory the firmware
+     # keeps). With it the window may span more than one run of free memory; only an OS profile whose XNU reads the property sets it.

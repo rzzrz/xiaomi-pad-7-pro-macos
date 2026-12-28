@@ -1,0 +1,283 @@
+diff --git a/DarwinBootPkg/Driver/DarwinBoot.c b/DarwinBootPkg/Driver/DarwinBoot.c
+index f0f7650..79ab5f0 100644
+--- a/DarwinBootPkg/Driver/DarwinBoot.c
++++ b/DarwinBootPkg/Driver/DarwinBoot.c
+@@ -82,6 +82,75 @@ ReadBootVideo (UINT64 Video[6])
+   return DarwinBootVideoFromGop (Gop, Video);
+ }
+ 
++// Four persistent blocks along the bottom edge report how far DarwinBoot got:
++// kernel read/parsed, sidecars validated, window populated, final map prepared.
++// DarwinEnter's top green bar remains the separate proof that handoff was reached.
++#define STAGE_PROBE_COUNT       4
++#define STAGE_PROBE_SETTLE_US   250000
++
++STATIC
++VOID
++StageProbeMark (
++  IN CONST UINT64  Video[6],
++  IN UINTN         Stage
++  )
++{
++  volatile UINT32  *FrameBuffer;
++  UINTN            BarHeight;
++  UINTN            BlockEnd;
++  UINTN            BlockStart;
++  UINTN            BlockWidth;
++  UINTN            Column;
++  UINTN            Gap;
++  UINTN            Height;
++  UINTN            Index;
++  UINTN            Pixel;
++  UINTN            RowPixels;
++  UINTN            Width;
++  UINTN            X;
++  UINTN            Y;
++  UINT32           Colour;
++
++  if ((Stage > STAGE_PROBE_COUNT) || (Video[0] == 0) ||
++      (Video[2] == 0) || (Video[3] == 0) || (Video[4] == 0)) {
++    return;
++  }
++
++  Width = (UINTN)Video[3];
++  Height = (UINTN)Video[4];
++  RowPixels = (UINTN)Video[2] / sizeof (UINT32);
++  if ((RowPixels < Width) || (Height < 16)) {
++    return;
++  }
++
++  BarHeight = Height / 16;
++  BlockWidth = Width / STAGE_PROBE_COUNT;
++  Gap = Width / 256;
++  if ((BarHeight < 4) || (BlockWidth == 0)) {
++    return;
++  }
++
++  FrameBuffer = (volatile UINT32 *)(UINTN)Video[0];
++  Y = Height - BarHeight;
++  for (Index = 0; Index < STAGE_PROBE_COUNT; Index++) {
++    BlockStart = Index * BlockWidth + Gap / 2;
++    BlockEnd = (Index + 1) * BlockWidth - Gap / 2;
++    if (Index + 1 == STAGE_PROBE_COUNT) {
++      BlockEnd = Width;
++    }
++    Colour = (Index < Stage) ? 0xFF00FF00 : 0xFF202020;
++    for (X = Y; X < Height; X++) {
++      Pixel = X * RowPixels;
++      for (Column = BlockStart; Column < BlockEnd; Column++) {
++        FrameBuffer[Pixel + Column] = Colour;
++      }
++    }
++  }
++
++  MemoryFence ();
++  gBS->Stall (STAGE_PROBE_SETTLE_US);
++}
++
+ STATIC
+ EFI_STATUS
+ ReadFile (
+@@ -284,6 +353,72 @@ ParseKernel (CONST UINT8 *Data, UINTN Size, KERNEL *Kernel)
+   return Found ? EFI_SUCCESS : EFI_LOAD_ERROR;
+ }
+ 
++// Compare the staged collection and decode the starts table from its loaded
++// address. The file offset alone is not an address: the fileset's segment
++// order in the file differs from its address order in RAM.
++STATIC
++EFI_STATUS
++VerifyStagedFileset (
++  CONST UINT8  *Image,
++  CONST KERNEL *Kernel,
++  UINT64        Address,
++  UINT32       *ChainCount
++  )
++{
++  CONST SEGMENT  *Segment;
++  CONST UINT8    *Staged;
++  CONST UINT8    *Fixups;
++  UINTN           Index;
++  UINTN           Offset;
++  UINTN           End;
++  UINT32          DataOffset;
++  UINT32          DataSize;
++  UINT32          StartsOffset;
++  UINT32          Count;
++
++  *ChainCount = 0;
++  if (U32 (Image + 12) != 12) { return EFI_SUCCESS; }
++  for (Index = 0; Index < Kernel->Count; Index++) {
++    Segment = &Kernel->Segments[Index];
++    Staged = (CONST UINT8 *)(UINTN)(Address + Segment->Address - Kernel->Base);
++    if ((Segment->FileSize != 0) &&
++        (CompareMem (Staged, Image + Segment->FileOffset, (UINTN)Segment->FileSize) != 0)) {
++      return EFI_CRC_ERROR;
++    }
++  }
++
++  // ParseKernel already checked the complete load-command and segment bounds.
++  Fixups = NULL;
++  DataSize = 0;
++  for (Offset = 32, End = 32 + U32 (Image + 20); Offset < End; Offset += U32 (Image + Offset + 4)) {
++    if (U32 (Image + Offset) != 0x80000034) { continue; }
++    if ((Fixups != NULL) || (U32 (Image + Offset + 4) != 16)) { return EFI_LOAD_ERROR; }
++    DataOffset = U32 (Image + Offset + 8);
++    DataSize = U32 (Image + Offset + 12);
++    if (DataSize < 28) { return EFI_LOAD_ERROR; }
++    for (Index = 0; Index < Kernel->Count; Index++) {
++      Segment = &Kernel->Segments[Index];
++      if ((DataOffset >= Segment->FileOffset) &&
++          (DataOffset - Segment->FileOffset <= Segment->FileSize) &&
++          (DataSize <= Segment->FileSize - (DataOffset - Segment->FileOffset))) {
++        if (Fixups != NULL) { return EFI_LOAD_ERROR; }
++        Fixups = (CONST UINT8 *)(UINTN)(Address + Segment->Address - Kernel->Base +
++                                        DataOffset - Segment->FileOffset);
++      }
++    }
++    if (Fixups == NULL) { return EFI_LOAD_ERROR; }
++  }
++  if (Fixups == NULL) { return EFI_SUCCESS; }
++  StartsOffset = U32 (Fixups + 4);
++  if ((StartsOffset < 28) || (StartsOffset > DataSize - sizeof (UINT32))) { return EFI_LOAD_ERROR; }
++  Count = U32 (Fixups + StartsOffset);
++  if ((Count == 0) || (Count > (DataSize - StartsOffset - sizeof (UINT32)) / sizeof (UINT32))) {
++    return EFI_LOAD_ERROR;
++  }
++  *ChainCount = Count;
++  return EFI_SUCCESS;
++}
++
+ STATIC
+ BOOLEAN
+ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN ParentPath, UINTN *RamdiskOffset, UINTN *TrustCacheOffset, UINTN *AddonOffset, UINTN *PolicyOffset, UINT64 *WindowSize, BOOLEAN *KeepPacked, UINTN *ExcludedOffset, UINTN *ExcludedCapacity, UINTN *InputsOffset)
+@@ -802,6 +937,8 @@ Boot (
+   UINTN                           PolicySize;
+   UINTN                           PolicyOffset;
+   UINT64                          PolicyAddress;
++  UINT32                          ChainCount;
++  CHAR16                          StageLine[96];
+   DARWIN_BOOT_ARGS                *Args;
+   EFI_MEMORY_DESCRIPTOR           *Map;
+   UINTN                           Capacity;
+@@ -868,10 +1005,14 @@ Boot (
+   if (EFI_ERROR (Status)) { return Status; }
+   Status = Fs->OpenVolume (Fs, &Root);
+   if (EFI_ERROR (Status)) { return Status; }
++  Status = ReadBootVideo (Video);
++  if (EFI_ERROR (Status)) { goto Fail; }
++  StageProbeMark (Video, 0);
+   Status = ReadFile (Root, Request->KernelPath, KERNEL_LIMIT, &Image, &ImageSize);
+   if (EFI_ERROR (Status)) { goto Fail; }
+   Status = ParseKernel (Image, ImageSize, &Kernel);
+   if (EFI_ERROR (Status)) { goto Fail; }
++  StageProbeMark (Video, 1);
+   Length = StrSize (Request->KernelPath);
+   TreePath = AllocatePool (Length + 11 * sizeof (CHAR16));
+   if (TreePath == NULL) { Status = EFI_OUT_OF_RESOURCES; goto Fail; }
+@@ -954,8 +1095,7 @@ Boot (
+     Status = EFI_COMPROMISED_DATA;
+     goto Fail;
+   }
+-  Status = ReadBootVideo (Video);
+-  if (EFI_ERROR (Status)) { goto Fail; }
++  StageProbeMark (Video, 2);
+   RamdiskBytes = ALIGN_VALUE (KeepPacked ? Request->RamdiskSize : RamdiskExpandedSize, EFI_PAGE_SIZE);
+   if (ExcludedOffset == MAX_UINTN) {
+     Status = AllocateWindow (&Kernel, WindowSize, &Address);
+@@ -1022,10 +1162,21 @@ Boot (
+     WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + PolicyOffset + 8), PolicySize);
+     FreePool (Policies); Policies = NULL;
+   }
++  // Check DRAM after cleaning and invalidating the occupied image. Leave
++  // DarwinEnter's final cache maintenance and exception state unchanged.
++  if (U32 (Image + 12) == 12) { DarwinFlush (Address, Used); }
++  Status = VerifyStagedFileset ((CONST UINT8 *)Image, &Kernel, Address, &ChainCount);
++  if (EFI_ERROR (Status)) {
++    UnicodeSPrint (StageLine, sizeof (StageLine), L"KC MEMORY CHECK FAILED: %r PA %lx", Status, Address);
++    DiagDraw (StageLine, 3);
++    DEBUG ((DEBUG_ERROR, "DARWINBOOT: staged collection verification failed: %r\n", Status));
++    goto Fail;
++  }
+   FreePool (Image); Image = NULL;
+   FreePool (Tree); Tree = NULL;
+   FreePool (TreePath); TreePath = NULL;
+   Root->Close (Root); Root = NULL;
++  StageProbeMark (Video, 3);
+   // Every file is read; the block device is asked once more, and only for a tree that wants the record.
+   if (InputsOffset != MAX_UINTN) { LocateInputs (Request, Inputs); }
+   Status = GetMap (&Map, &Capacity, &MapSize, &Key, &Stride);
+@@ -1102,6 +1253,12 @@ Boot (
+           READ_SYSREG (id_aa64mmfr0_el1) & 0xF, (((READ_SYSREG (id_aa64mmfr0_el1) >> 28) & 0xF) == 0xF) ? "NOT supported" : "supported"));
+   DEBUG ((DEBUG_ERROR, "ID_AA64PFR0_EL1  0x%lx\n", READ_SYSREG (id_aa64pfr0_el1)));
+   DEBUG ((DEBUG_ERROR, "\nExiting boot services. A green bar across the top\nmarks the loader handoff before the kernel branch.\n"));
++  StageProbeMark (Video, 4);
++  // Keep the address and count visible below the firmware's top green bar.
++  if (ChainCount != 0) {
++    UnicodeSPrint (StageLine, sizeof (StageLine), L"KC MEMORY OK  PA %lx  CHAIN SEGMENTS %u", Address, ChainCount);
++    DiagDraw (StageLine, 3);
++  }
+   for (Attempt = 0; Attempt < 3; Attempt++) {
+     MapSize = Capacity;
+     Status = gBS->GetMemoryMap (&MapSize, Map, &Key, &Stride, &Version);
+diff --git a/DarwinBootPkg/Driver/WindowSize.h b/DarwinBootPkg/Driver/WindowSize.h
+index 055549a..2ca6cca 100644
+--- a/DarwinBootPkg/Driver/WindowSize.h
++++ b/DarwinBootPkg/Driver/WindowSize.h
+@@ -4,6 +4,6 @@
+ // Allocation still requires one real conventional-memory run. This is a
+ // parser bound, never a declaration of available RAM or an allocation fallback.
+ static inline int DarwinWindowSizeValid(unsigned long long size) {
+-  return size >= 0x10000000ULL && size <= 0x200000000ULL && !(size & 0x1fffffULL);
++  return size >= 0x10000000ULL && size <= 0x380000000ULL && !(size & 0x1fffffULL);
+ }
+ #endif
+diff --git a/README.md b/README.md
+index 3b3a91b..1ba5e4b 100644
+--- a/README.md
++++ b/README.md
+@@ -14,6 +14,16 @@ MMU shutdown and the branch to XNU. Follow the
+ [boot argument workflow](https://unixnu.com/xnu/boot-arguments#apply-arguments)
+ and [green-bar diagnosis](https://unixnu.com/guide/debugging#green-bar).
+ 
++For hardware bring-up, four persistent blocks along the bottom edge report
++progress before that handoff. They appear after the kernel is read and parsed,
++after the device tree and sidecars are validated, after the memory window is
++populated, and immediately before the final `ExitBootServices` attempt. Reached
++blocks are green and untouched blocks are dark gray. The number of green blocks
++therefore identifies the last completed stage. Four dark-gray blocks mean
++DarwinBoot entered with GOP video but failed before parsing the kernel; no
++blocks mean that earlier point was not observable. The top green bar still
++means control reached `DarwinEnter`.
++
+ The memory handed to XNU is one window of `/chosen/darwinboot-memory-size` bytes (256 MiB by default). Without
+ further properties it is a single run of free memory. With `/chosen/darwinboot-memory-excluded`, a property of
+ empty 16-byte pairs, the window may span gaps between DRAM banks and memory the firmware keeps: the loader picks
+diff --git a/Test/make-fixtures.py b/Test/make-fixtures.py
+index 3841612..3691130 100755
+--- a/Test/make-fixtures.py
++++ b/Test/make-fixtures.py
+@@ -82,7 +82,7 @@ def main():
+             'unavailable-memory-window': [('darwinboot-memory-size', struct.pack('<Q', 0x40000000))],
+             'small-memory-window': [('darwinboot-memory-size', struct.pack('<Q', 0))],
+             'unaligned-memory-window': [('darwinboot-memory-size', struct.pack('<Q', 0x10001000))],
+-            'large-memory-window': [('darwinboot-memory-size', struct.pack('<Q', 0x200200000))],
++            'large-memory-window': [('darwinboot-memory-size', struct.pack('<Q', 0x380001000))],
+             'duplicate-memory-window': [('darwinboot-memory-size', struct.pack('<Q', 0x20000000))] * 2,
+             'misplaced-memory-window': [('darwinboot-memory-size', struct.pack('<Q', 0x20000000))]}.items():
+         extra_trees[name] = (node('device-tree', properties, [node('chosen')]) if name == 'misplaced-memory-window'
+diff --git a/Test/window-size.c b/Test/window-size.c
+index 12b98ec..bb3eab2 100644
+--- a/Test/window-size.c
++++ b/Test/window-size.c
+@@ -2,8 +2,8 @@
+ #include <assert.h>
+ #include "../DarwinBootPkg/Driver/WindowSize.h"
+ int main(void) {
+- const unsigned long long yes[]={0x10000000ULL,0xe0000000ULL,0x100000000ULL,0x130000000ULL,0x200000000ULL};
+- const unsigned long long no[]={0,0xfffffffULL,0x10000001ULL,0x130001000ULL,0x200200000ULL,~0ULL};
++ const unsigned long long yes[]={0x10000000ULL,0xe0000000ULL,0x100000000ULL,0x130000000ULL,0x200000000ULL,0x280000000ULL,0x380000000ULL};
++ const unsigned long long no[]={0,0xfffffffULL,0x10000001ULL,0x130001000ULL,0x380001000ULL,~0ULL};
+  for(unsigned i=0;i<sizeof(yes)/sizeof(yes[0]);++i)assert(DarwinWindowSizeValid(yes[i]));
+  for(unsigned i=0;i<sizeof(no)/sizeof(no[0]);++i)assert(!DarwinWindowSizeValid(no[i]));
+ }
