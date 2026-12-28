@@ -27,7 +27,7 @@ Bootloader、能承受设备变砖/丢数据风险的开发者测试**。
 | 12 GB 内存解锁（10 GiB 窗口） | 🧪 已构建（r58/r60） | UEFI 高区 5 段 Static Conventional + excluded 表；`memory-outside=0` 诊断镜像待测 |
 | Boot Guard 清除 | 🧪 已构建（r60） | 桌面首个被接受 swap 后清零 UEFI guard 计数，待真机验证 |
 | Jetsam/swap 策略 | 🧪 已构建（r60） | 启用 uke `macos-jetsam-swap-policy` 补丁，待真机验证 |
-| 持久启动菜单/GPT 分区 | 🧪 镜像已生成 | `macos_nvram` + `macos_esp` GPT setup 与 `boot_a`/`vendor_boot_a` v4 镜像未写盘 |
+| 持久启动菜单/GPT 分区 | ✅ 已实测（r59 持久链） | `macos_nvram` + `macos_esp` GPT setup、`boot_a`/`vendor_boot_a` v4 镜像已写入真机，纯电源冷启自动进菜单并进系统 |
 | Wi-Fi | 🚧 实验性 | WCN7850/Ath12kWifi 驱动已编译接入，尚未完成真机确认 |
 | 蓝牙 | ❌ 未支持 | 无 WCN7850 蓝牙 HCI 驱动 |
 | 音频输出 | ❌ 未支持 | 尚无音频 HAL/编解码驱动 |

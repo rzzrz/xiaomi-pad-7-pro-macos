@@ -16,6 +16,16 @@ r52 内核（macOS 27.3 / 26C5035r，4K 页，6 GiB 受管窗口）在小米平�
 - ✅ UFS 根存储挂载与持久 Data 卷（Data store 位于 userdata 尾部窗口）
 - ✅ 开机菜单（UniXNU UEFI 菜单）+ DarwinBoot + XNU 4K 页内核链路
 
+## 1.1 已验证：持久菜单与专用 GPT 分区（2026-12-28 真机实测）
+
+- ✅ UEFI `gptsetup` 在 LUN0 `userdata` 尾部精确切出 `macos_nvram`（8 MiB）与
+  `macos_esp`（1016 MiB），`userdata` 严格缩小 1 GiB（Data store 绝对 LBA 不变）。
+- ✅ `boot_a` / `vendor_boot_a` 写入 v4 持久菜单镜像（payload 作 `unixnu_payload`
+  fragment，菜单参数带 `log-reserve=0`，去掉易误入安卓的 UEFI `Restart` 项）。
+- ✅ 用户按电源键正常冷启动：UniXNU 菜单自动选择 → 显示 Booting macOS 27.3 → 进入 macOS。
+- 注意：若菜单内核未启用 BootGuard 自动清零，连续失败计数达到阈值后菜单会暂停自动启动并
+  把默认项指向 `Reboot to Fastboot`（防变砖保护），手动选 `macOS 27.3 (muyu)` 即可进入。
+
 ## 2. 已构建、待真机验证（r58–r60 镜像）
 
 - 🧪 **低分辨率切换卡死修复（r53 显示缩放 patch）— 部分实测通过**
