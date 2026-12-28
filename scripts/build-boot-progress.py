@@ -60,9 +60,32 @@ while j < len(policy_args):
 policy_command += ['-mgeneral-regs-only', '-Wall', '-Wextra', '-Werror']
 subprocess.run(policy_command, cwd=policy_record['directory'], check=True, timeout=90)
 
+# Weak fallback definitions for counters the ticker reads through weak imports on boards
+# where the owning driver is not linked (e.g. no virtio block, static probe counters). A
+# strong definition in the real driver wins over these at link time.
+stubs_source = ROOT / 'kits/muyu/BootProgressStubs.c'
+STUBS_TEXT = (
+    "// Weak fallbacks for the boot-progress ticker's optional counter imports.\n"
+    "#include <stdint.h>\n"
+    "#include <sys/types.h>\n"
+    "volatile uint32_t native_virtio_ready __attribute__((weak));\n"
+    "volatile uint32_t native_virtio_read_requests __attribute__((weak));\n"
+    "volatile uint32_t native_virtio_read_failures __attribute__((weak));\n"
+    "volatile uint64_t native_virtio_verified_blocks __attribute__((weak));\n"
+    "volatile uint32_t native_legacy_prepare_calls __attribute__((weak));\n"
+    "volatile uint32_t native_legacy_prepare_reason __attribute__((weak));\n"
+    "volatile uint32_t native_legacy_prepare_attempts __attribute__((weak));\n"
+    "char native_touch_rows[4][120] __attribute__((weak));\n"
+    "volatile unsigned native_touch_stage_req __attribute__((weak));\n"
+)
+stubs_source.write_text(STUBS_TEXT)
+stubs_obj = OUT / 'BootProgressStubs.o'
+stubs_command = [str(stubs_source) if arg == str(source) else str(stubs_obj) if arg == str(obj) else arg for arg in command]
+subprocess.run(stubs_command, cwd=record['directory'], check=True, timeout=90)
+
 archive = OUT / 'libBootProgress.a'
 archive.unlink(missing_ok=True)
-subprocess.run(['xcrun', 'ar', 'rcs', str(archive), str(obj), str(fault_obj), str(policy_obj)], check=True, timeout=30)
+subprocess.run(['xcrun', 'ar', 'rcs', str(archive), str(obj), str(fault_obj), str(policy_obj), str(stubs_obj)], check=True, timeout=30)
 (OUT / 'build-report.json').write_text(json.dumps({
     'watchdog_policy_sha256': hashlib.sha256(policy_source.read_bytes()).hexdigest(),
     'fault_sha256': hashlib.sha256(fault_source.read_bytes()).hexdigest(),
