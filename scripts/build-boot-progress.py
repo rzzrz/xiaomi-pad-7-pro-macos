@@ -29,7 +29,8 @@ while i < len(args):
     elif not arg.startswith(('-W', '-DXNU_BOOT_PROGRESS=')):
         command.append(arg)
     i += 1
-command += ['-DXNU_BOOT_PROGRESS=1', '-mgeneral-regs-only', '-Wall', '-Wextra', '-Werror',
+command += ['-DXNU_BOOT_PROGRESS=1', '-Dboot_progress_poll=boot_progress_poll_unused',
+            '-mgeneral-regs-only', '-Wall', '-Wextra', '-Werror',
             '-I', str(ROOT / '.cache/xnu-work/osfmk'),
             '-I', str(ROOT / 'scripts'),
             '-I', str(ROOT / 'kits/muyu')]
@@ -39,26 +40,9 @@ fault_source = ROOT / 'kits/muyu/BootFaultProbe.c'
 fault_obj = OUT / 'BootFaultProbe.o'
 fault_command = [str(fault_source) if arg == str(source) else str(fault_obj) if arg == str(obj) else arg for arg in command]
 subprocess.run(fault_command, cwd=record['directory'], check=True, timeout=90)
-policy_source = ROOT / 'kits/muyu/BootWatchdogPolicy.c'
-policy_obj = OUT / 'BootWatchdogPolicy.o'
-policy_record = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/bsd/DEVELOPMENT/kern_exec.o.json').read_text().strip().rstrip(','))
-policy_command = []
-policy_args = policy_record['arguments']
-j = 0
-while j < len(policy_args):
-    arg = policy_args[j]
-    if arg == policy_record['file']:
-        policy_command.append(str(policy_source))
-    elif arg in ('-o', '-MF', '-MT', '-MJ'):
-        if arg == '-o': policy_command += ['-o', str(policy_obj)]
-        j += 1
-    elif arg == '-Xclang' and policy_args[j+1].startswith('-W'):
-        j += 1
-    elif not arg.startswith('-W'):
-        policy_command.append(arg)
-    j += 1
-policy_command += ['-mgeneral-regs-only', '-Wall', '-Wextra', '-Werror']
-subprocess.run(policy_command, cwd=policy_record['directory'], check=True, timeout=90)
+# The launch policy itself (sheng_boot_watchdog_policy / sheng_watchdog_policy_status /
+# PE_builtin_boot_args) is provided by the source-storage archive's BootWatchdogPolicy.o
+# on this board; compiling another copy here would duplicate those symbols.
 
 # Weak fallback definitions for counters the ticker reads through weak imports on boards
 # where the owning driver is not linked (e.g. no virtio block, static probe counters). A
@@ -85,9 +69,8 @@ subprocess.run(stubs_command, cwd=record['directory'], check=True, timeout=90)
 
 archive = OUT / 'libBootProgress.a'
 archive.unlink(missing_ok=True)
-subprocess.run(['xcrun', 'ar', 'rcs', str(archive), str(obj), str(fault_obj), str(policy_obj), str(stubs_obj)], check=True, timeout=30)
+subprocess.run(['xcrun', 'ar', 'rcs', str(archive), str(obj), str(fault_obj), str(stubs_obj)], check=True, timeout=30)
 (OUT / 'build-report.json').write_text(json.dumps({
-    'watchdog_policy_sha256': hashlib.sha256(policy_source.read_bytes()).hexdigest(),
     'fault_sha256': hashlib.sha256(fault_source.read_bytes()).hexdigest(),
     'source_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
     'lifecycle_sha256': hashlib.sha256((source.parent / 'BootProgressLifecycle.h').read_bytes()).hexdigest(),
