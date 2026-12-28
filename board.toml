@@ -102,6 +102,9 @@ archives = [
   # RELEASE/LTO reference. Build it before the final kernel link so the
   # subsequent prelink never has to invent or reuse a stale reference.
   "build-muyu-gop-legacy-27.py",
+  # Opt-in boot-progress ticker archive (link requires CONFIG_XNU_BOOT_PROGRESS=y in the
+  # selected defconfig; drawing requires the boot-progress=1 boot argument).
+  "build-boot-progress.py",
   "build-fileset-release-reference.py --tree . --lto",
   # "build-software-aes-27.py",   # needs drivers/SoftwareAES (NativeAES.cpp + OriginalAESABI.h) and the
   #                               # SoftwareAES component entry; the launcher does not reference AES yet,

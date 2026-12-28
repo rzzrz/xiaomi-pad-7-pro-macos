@@ -1,5 +1,15 @@
 # 更新记录
 
+## r61（boot-progress 诊断能力，当前快照）
+
+- 打通 `XNU_BOOT_PROGRESS` 诊断链路（默认关闭，纯 opt-in）：
+  - `scripts/build-boot-progress.py` 修正为 `kits/muyu/` 源路径并补 `-I scripts`（Font.h）；
+  - `package/BootFaultProbe.c` 补 `vm/vm_map_xnu.h` / `vm/vm_map_internal.h` include（`current_map` / `vm_map_region_recurse_64`），三个对象全部通过 `-Werror` 编译并归档为 `libBootProgress.a`；
+  - `board.toml [kernel].archives` 加入 `build-boot-progress.py`（config 关闭时只建档案不链接）；
+  - 框架侧 `build-fileset-release-reference.py` 的 `-DXNU_BOOT_PROGRESS` 改为跟随 `XNU_BOOT_PROGRESS` 环境（见 `patches/framework/unixnu-macos27-local.patch`）。
+  - 打开方式：选中 defconfig 加 `CONFIG_XNU_BOOT_PROGRESS=y` + 内核参数 `boot-progress=1`，从 arm_init 到 bsd_init/exec 每个阶段实时画到 GOP 横幅；不带参数时完全惰性。
+- r61 诊断镜像（6g-oldfd / 9g-newfd / 10g-newfd / 10g-nooutside）用该内核定位 10 GiB 卡苹果 logo 的具体阶段。
+
 ## r60（当前仓库快照）
 
 - 内核：`af609ddb…`（macOS 27.3 / 26C5035r，4K 页）

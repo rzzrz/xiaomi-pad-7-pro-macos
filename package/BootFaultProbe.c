@@ -8,6 +8,8 @@
 #include <kdp/kdp_dyld.h>
 #include <string.h>
 #include <vm/vm_map.h>
+#include <vm/vm_map_xnu.h>
+#include <vm/vm_map_internal.h>
 extern int proc_selfpid(void);
 extern void proc_selfname(char *, int);
 
