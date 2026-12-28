@@ -7,7 +7,7 @@
   - `package/BootFaultProbe.c` 补 `vm/vm_map_xnu.h` / `vm/vm_map_internal.h` include（`current_map` / `vm_map_region_recurse_64`），三个对象全部通过 `-Werror` 编译并归档为 `libBootProgress.a`；
   - `board.toml [kernel].archives` 加入 `build-boot-progress.py`（config 关闭时只建档案不链接）；
   - RELEASE/LTO 参考内核保持 `-DXNU_BOOT_PROGRESS=0`（参考链接不带 board 档案，开 1 会缺 `boot_progress_*` 符号）；最终 DEVELOPMENT 内核按 defconfig 开 1 并 force-load `libBootProgress.a`，两者互不影响。
-  - `package/BootProgress.c` 的 virtio / legacy-prepare 计数器读取全部加 `&symbol` 空守卫（板子上没有 virtio 块驱动时弱引用绑 0，不能裸读）；`build-xnu-4k-baseline.sh` 的 ticker 分支为 15 个弱计数符号追加 `-Wl,-U,_…`，允许未绑定弱符号（见 `patches/framework/unixnu-macos27-local.patch`）。
+  - `package/BootProgress.c` 的 virtio 符号补 `weak_import`、virtio / legacy-prepare 计数器读取全部加 `&symbol` 空守卫（板子上没有 virtio 块驱动时弱引用绑 0，不能裸读；注意静态内核链接对未定义弱数据符号仍会报 Undefined，必须配 `-Wl,-U`）；`build-xnu-4k-baseline.sh` 的 ticker 分支为 15 个弱计数符号追加 `-Wl,-U,_…`，允许未绑定弱符号（见 `patches/framework/unixnu-macos27-local.patch`）。
   - 打开方式：选中 defconfig 加 `CONFIG_XNU_BOOT_PROGRESS=y` + 内核参数 `boot-progress=1`，从 arm_init 到 bsd_init/exec 每个阶段实时画到 GOP 横幅；不带参数时完全惰性。
 - r61 诊断镜像（6g-oldfd / 9g-newfd / 10g-newfd / 10g-nooutside）用该内核定位 10 GiB 卡苹果 logo 的具体阶段。
 
