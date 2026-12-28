@@ -135,3 +135,34 @@ timeout 60 "$FB" flash vendor_boot_a menu-vendor_boot-v4.img
 7. 不要使用 `muyu-buttons=1`；不要在 UEFI 菜单选 Restart（会走 Android 路径）。
 8. Data seed / userdata 根镜像属于本机/自行构建输入，不在公开仓库中分发；
    请按 `docs/BUILD.md` 构建或用你已备份的镜像，不要从不可信来源下载。
+
+## 7. 故障自救：两类容易混淆的“黑屏 / 卡苹果 logo”
+
+### 7.1 `NATIVE_UFS manifest rejected st=1`（userdata 根头被抹）
+
+- **症状与判据**：内核早期停在/闪过 `NATIVE_UFS manifest rejected st=1 v=0`
+  （`NativeUfs.cpp` 对 `manifestStatus != 0` 主动 panic，`st=1` 表示块 0 没有
+  `SHNGROOT` 魔数），随后屏幕可能熄灭呈黑屏；内核根存储根本没挂载。
+- **根因**：冷启动手法失误落进了 **recovery（USB `0x18d1:0x4e11`，产品名 `24091RPADC`）**
+  或 Android 路径。Recovery/Android 的 `vold` 会往 `userdata` 起始区域写入文件系统
+  元数据，直接覆盖块 0 的 `SHNGROOT` 容器头。
+- **恢复（必须单一会话，绝不中途重启）**：
+  1. 使用你本机已备份、与设备绑定的 `userdata` 根稀疏镜像；必须预先转换为
+     **不含 `DONT_CARE` 块**（sparse 内只有 RAW `0xCAC1` 与 FILL `0xCAC2` chunk）的
+     稀疏格式，并核对 sha256。macOS 上转换与校验需自己确认 block 0 以 `SHNGROOT` 开头。
+  2. 确认 8 秒 `getvar product` 返回 `muyu`、电量 ≥ 3700 mV。
+  3. 在**同一个 fastboot 会话**里先 `fastboot flash userdata <verified.sparse>`，
+     **紧接着立即** `fastboot boot <known-good-stageA.img>`。两者之间**严禁**
+     `fastboot reboot` 或 `reboot bootloader`（否则落入 `0x4e11` 路径再次格根）。
+
+### 7.2 根头正常但卡苹果引导页/进度条（尾部持久 store 被污染）
+
+- **根因**：`data-persist=2` 会把持久 Data 卷的差异页（overlay）保存在 `userdata`
+  尾部窗口。若上次在 swap/写盘途中被强制断电或冻结，或 WindowServer 写入了无法恢复的
+  显示模式配置，下一次正常启动（无 `data-reset`）会原样套用这个损坏的 overlay。
+- **恢复（只清持久 Data overlay，不重刷根容器）**：临时在 payload 内核参数
+  （`EFI/UniXNU/unixnu.toml` 的 `args` 或 `board.toml` 的 `kernel_args`）中加入
+  **`data-reset=1`** 做一次纯 RAM 启动（总长保持 ≤ 1000 字节）。
+  `NativeRamBlock` 会丢弃旧 overlay 页并从 payload 自带的干净 `scratch-data.img`
+  种子重新展开 Data（Setup 保持跳过）。代价是 overlay 内的个人设置/改动被重置；
+  恢复桌面后即可改回不带 `data-reset=1` 的正常启动参数。

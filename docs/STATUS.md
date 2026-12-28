@@ -18,11 +18,16 @@ r52 内核（macOS 27.3 / 26C5035r，4K 页，6 GiB 受管窗口）在小米平�
 
 ## 2. 已构建、待真机验证（r58–r60 镜像）
 
-- 🧪 **低分辨率切换卡死修复（r53 显示缩放 patch，r59 起单独验证）**
+- 🧪 **低分辨率切换卡死修复（r53 显示缩放 patch）— 部分实测通过**
   - 问题：WindowServer 切低分辨率时递较小 surface 的缩放/黑边 swap，
     旧 `validateSwap` 只接受整屏原生 surface，导致 swap 永不退役卡死。
   - 修复：接受缩放/letterboxed `srcRect/dstRect`，`kickOnce` 走 CPU 缩放
     blit（packed XR10 与 BGRA/half-float 路径），黑边填不透明黑。
+  - **2026-12-28 真机实测（r59-6g-oldfd，纯 r52+r53 缩放）**：切到
+    **1600×1068 成功**，不再卡死；但切到**更低的档位时屏幕直接变黑**。
+    10 GiB（`r61-10g-newfd`）亦已实测进入用户空间（非内核早期挂死）。
+    更低档黑屏与 10 GiB 显示接管问题仍在定位中，请使用 r52/r52-fresh 作为
+    已实测可用的桌面基线。
 - 🧪 **12 GB 内存解锁（10 GiB 窗口，r58/r60）**
   - UEFI `MemoryMapLib` 静态声明高区 5 段 DRAM；DarwinBoot 窗口 10 GiB
     （0x880000000..0xB00000000）配 64 槽 `darwinboot-memory-excluded`
