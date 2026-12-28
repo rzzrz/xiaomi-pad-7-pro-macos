@@ -1,15 +1,25 @@
 # 更新记录
 
-## r61（boot-progress 诊断能力，当前快照）
+## r61（boot-progress 诊断能力 + 10 GiB 用户空间实测）
 
-- 打通 `XNU_BOOT_PROGRESS` 诊断链路（默认关闭，纯 opt-in）：
-  - `scripts/build-boot-progress.py` 修正为 `kits/muyu/` 源路径并补 `-I scripts`（Font.h）；
-  - `package/BootFaultProbe.c` 补 `vm/vm_map_xnu.h` / `vm/vm_map_internal.h` include（`current_map` / `vm_map_region_recurse_64`），三个对象全部通过 `-Werror` 编译并归档为 `libBootProgress.a`；
-  - `board.toml [kernel].archives` 加入 `build-boot-progress.py`（config 关闭时只建档案不链接）；
-  - RELEASE/LTO 参考内核保持 `-DXNU_BOOT_PROGRESS=0`（参考链接不带 board 档案，开 1 会缺 `boot_progress_*` 符号）；最终 DEVELOPMENT 内核按 defconfig 开 1 并 force-load `libBootProgress.a`，两者互不影响。
-  - `package/BootProgress.c` 的 virtio 符号补 `weak_import`、virtio / legacy-prepare 计数器读取全部加 `&symbol` 空守卫（板子上没有 virtio 块驱动时弱引用绑 0，不能裸读；注意静态内核链接对未定义弱数据符号仍会报 Undefined，必须配 `-Wl,-U`）；`build-xnu-4k-baseline.sh` 的 ticker 分支为 15 个弱计数符号追加 `-Wl,-U,_…`，允许未绑定弱符号（见 `patches/framework/unixnu-macos27-local.patch`）。
-  - 打开方式：选中 defconfig 加 `CONFIG_XNU_BOOT_PROGRESS=y` + 内核参数 `boot-progress=1`，从 arm_init 到 bsd_init/exec 每个阶段实时画到 GOP 横幅；不带参数时完全惰性。
-- r61 诊断镜像（6g-oldfd / 9g-newfd / 10g-newfd / 10g-nooutside）用该内核定位 10 GiB 卡苹果 logo 的具体阶段。
+- 打通 `XNU_BOOT_PROGRESS` 诊断链路（默认关闭，纯 opt-in；defconfig 默认 not set，仅在 config 与内核参数 `boot-progress=1` 同时打开时才激活）：
+  - `scripts/build-boot-progress.py` 使用 `kits/muyu/` 源路径并补 `-I scripts` / `-I kits/muyu`；
+    用 `-Dboot_progress_poll=boot_progress_poll_unused` 把本副本的 poll 改名让位，并剔除
+    `BootWatchdogPolicy.o`（muyu 的 `libShengUfs.a` 已含 `SourceStorage.o` / `BootWatchdogPolicy.o`，避免 `_boot_progress_poll` / `_PE_builtin_boot_args` / `_sheng_watchdog_policy*` 重复定义）；
+  - 静态内核链接对未定义弱数据符号仍会报 Undefined：新增 `package/BootProgressStubs.c` 提供 9 个弱 fallback 定义；
+    `package/BootProgress.c` 对 `&symbol` 守卫处的符号标 `weak_import`（避免 `-Werror,-Wpointer-bool-conversion`）；
+  - `package/BootFaultProbe.c` 补 `vm/vm_map_xnu.h` / `vm/vm_map_internal.h` include；
+  - RELEASE/LTO 参考内核固定 `-DXNU_BOOT_PROGRESS=0`（参考链接不带 board 档案）；最终 DEVELOPMENT 内核在 `BOOT_PROGRESS=1` 时 force-load 裁剪后的 `libBootProgress.a` 与 `BootProgressStubs.o`（见 `patches/framework/unixnu-macos27-local.patch`）。
+
+> **重要警告：`boot-progress=1` 只能用于抓早期启动卡死，不能用于测桌面或低分辨率切换。**
+> 它的监控线程在 120 秒观察上限或 30 秒 UFS 空闲后会触发 `frozen`，执行 `msr daifset,#15` 屏蔽当前核全部中断并进入 `for(;;) wfe`，
+> 同时渲染器直接往 GOP 物理帧缓冲画字（与桌面/合成帧互相覆盖）。
+> 不带 `boot-progress=1` 参数时 `enabled=0`，ticker 完全不启动线程、不碰显示，等同普通内核。
+
+- r61 诊断镜像实测（带 `boot-progress=1`，内核 `aa0a19b1…`）：
+  - `r61-6g-oldfd` 与 `r61-10g-newfd` **都进入了 macOS 用户空间**（10 GiB 下进程退出累计 878 次、UFS 读取 74106 次 0 失败、`published=3`）。
+  - 因此此前 r58 “10 GiB 卡苹果 logo” **不是早期内核/pmap 卡死**，方向转为用户空间桌面合成/显示接管（WindowServer/backboardd/Metal）与 `memory-outside` 采纳路径。
+  - 干净对照镜像 `r61c-*`（同一内核、去掉 `boot-progress=1`）用于验证真实桌面与低分辨率切换。
 
 ## r60（当前仓库快照）
 

@@ -33,9 +33,10 @@ brew install llvm lld dtc mtools python@3.12
 ```sh
 # 1) 取得 UniXNU 框架（本设备仓库的 unixnu.lock 固定 xnu 等源码 commit）
 git clone <你的 UniXNU 框架仓库，包含 profiles/os/macos-27.3-26C5035r> UniXNU
-# 若你的框架尚未包含本地补丁，先应用仓库内保存的差异：
-#   patches/framework/unixnu-macos27-local.patch
-#   profiles/os/macos-27.3-26C5035r/patches/xnu-12377/cshash-timebase-fixup-revalidation.patch
+# 若你的框架尚未包含本地补丁，先应用仓库内保存的差异（在 UniXNU 根目录执行）：
+#   git apply ../xiaomi-pad-7-pro-macos/patches/framework/unixnu-macos27-local.patch
+#   cp ../xiaomi-pad-7-pro-macos/patches/framework/cshash-timebase-fixup-revalidation.patch \
+#      profiles/os/macos-27.3-26C5035r/patches/xnu-12377/cshash-timebase-fixup-revalidation.patch
 
 # 2) 取得本设备仓库并进入
 cd xiaomi-pad-7-pro-macos

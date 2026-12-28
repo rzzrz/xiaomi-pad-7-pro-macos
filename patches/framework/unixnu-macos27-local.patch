@@ -89,27 +89,21 @@ index 39a8b0e..fd7ccbb 100644
                             env=dict(os.environ, ADRENO_PLUGIN_DIR=str(plugin)))
                      if request.get('boot_shims'):
 diff --git a/scripts/build-xnu-4k-baseline.sh b/scripts/build-xnu-4k-baseline.sh
-index 03bb092..b8991f9 100755
+index 03bb092..94ce604 100755
 --- a/scripts/build-xnu-4k-baseline.sh
 +++ b/scripts/build-xnu-4k-baseline.sh
-@@ -796,8 +796,18 @@ PY_BINDINGS
+@@ -796,8 +796,14 @@ PY_BINDINGS
    fi
    # Optional extra link inputs (e.g. a stub for an unselected offline probe hook).
    if [ "$BOOT_PROGRESS" = 1 ]; then
--    KERNEL_EXTRA_ARCHIVES="$KERNEL_EXTRA_ARCHIVES -Wl,-force_load,$ROOT/build/boot-progress/libBootProgress.a"
--    KERNEL_ARCHIVE_DEPENDENCIES="$KERNEL_ARCHIVE_DEPENDENCIES $ROOT/build/boot-progress/libBootProgress.a"
-+    # Weak-counter fallbacks so the ticker's optional imports always resolve (strong
-+    # definitions in real drivers win over these stubs at link time).
++    # The ticker archive carries the boot_progress implementation with this copy's poll
++    # renamed (the source-storage archive's live poll wins) plus BootFaultProbe and the
++    # weak-counter stubs; its launch-policy member is omitted (the source-storage
++    # archive's BootWatchdogPolicy.o provides the policy without duplicates).
+     KERNEL_EXTRA_ARCHIVES="$KERNEL_EXTRA_ARCHIVES -Wl,-force_load,$ROOT/build/boot-progress/libBootProgress.a"
+     KERNEL_ARCHIVE_DEPENDENCIES="$KERNEL_ARCHIVE_DEPENDENCIES $ROOT/build/boot-progress/libBootProgress.a"
 +    KERNEL_EXTRA_ARCHIVES="$KERNEL_EXTRA_ARCHIVES -Wl,-force_load,$ROOT/build/boot-progress/BootProgressStubs.o"
 +    KERNEL_ARCHIVE_DEPENDENCIES="$KERNEL_ARCHIVE_DEPENDENCIES $ROOT/build/boot-progress/BootProgressStubs.o"
-+    # The boot-progress implementation itself: the iPadOS/muyu source-storage archive
-+    # (libShengUfs.a: SourceStorage.o + BootWatchdogPolicy.o) already carries it, and force
-+    # loading another copy would duplicate its symbols. Only boards without that archive
-+    # need the standalone implementation here.
-+    if [ ! -f "$ROOT/build/sheng-ufs/libShengUfs.a" ]; then
-+      KERNEL_EXTRA_ARCHIVES="$KERNEL_EXTRA_ARCHIVES -Wl,-force_load,$ROOT/build/boot-progress/libBootProgress.a"
-+      KERNEL_ARCHIVE_DEPENDENCIES="$KERNEL_ARCHIVE_DEPENDENCIES $ROOT/build/boot-progress/libBootProgress.a"
-+    fi
    fi
    KERNEL_EXTRA_ARCHIVES="$KERNEL_EXTRA_ARCHIVES ${XNU_EXTRA_LD_ARCHIVES:-}"
    EXTRA_MAKE_ARGS+=("LD_KERNEL_ARCHIVES=$KERNEL_EXTRA_ARCHIVES")
