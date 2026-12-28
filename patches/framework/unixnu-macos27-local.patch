@@ -88,6 +88,26 @@ index 39a8b0e..fd7ccbb 100644
                      script('make-gpu-addon.py', '--publish', '--no-daemon', *extra, candidate,
                             env=dict(os.environ, ADRENO_PLUGIN_DIR=str(plugin)))
                      if request.get('boot_shims'):
+diff --git a/scripts/build-xnu-4k-baseline.sh b/scripts/build-xnu-4k-baseline.sh
+index 03bb092..d7c2d27 100755
+--- a/scripts/build-xnu-4k-baseline.sh
++++ b/scripts/build-xnu-4k-baseline.sh
+@@ -798,6 +798,15 @@ PY_BINDINGS
+   if [ "$BOOT_PROGRESS" = 1 ]; then
+     KERNEL_EXTRA_ARCHIVES="$KERNEL_EXTRA_ARCHIVES -Wl,-force_load,$ROOT/build/boot-progress/libBootProgress.a"
+     KERNEL_ARCHIVE_DEPENDENCIES="$KERNEL_ARCHIVE_DEPENDENCIES $ROOT/build/boot-progress/libBootProgress.a"
++    # The ticker reads optional drivers' counters through weak imports; on boards without them
++    # (e.g. no virtio block) the unbound references bind to zero and the &symbol guards skip them.
++    for weak in native_virtio_ready native_virtio_read_requests native_virtio_read_failures \
++                native_virtio_verified_blocks native_legacy_prepare_calls native_legacy_prepare_reason \
++                native_legacy_prepare_attempts native_touch_rows native_touch_stage_req \
++                native_ram_block_sparse native_ufs_verify_ticks native_ufs_read_ticks \
++                native_ufs_probe_calls native_ufs_matched native_ufs_root_step; do
++      KERNEL_EXTRA_ARCHIVES="$KERNEL_EXTRA_ARCHIVES -Wl,-U,_$weak"
++    done
+   fi
+   KERNEL_EXTRA_ARCHIVES="$KERNEL_EXTRA_ARCHIVES ${XNU_EXTRA_LD_ARCHIVES:-}"
+   EXTRA_MAKE_ARGS+=("LD_KERNEL_ARCHIVES=$KERNEL_EXTRA_ARCHIVES")
 diff --git a/scripts/data/gpu-metal-vulkan-inputs.json b/scripts/data/gpu-metal-vulkan-inputs.json
 index 4692435..438bb9a 100644
 --- a/scripts/data/gpu-metal-vulkan-inputs.json
