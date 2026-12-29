@@ -68,6 +68,21 @@ Bootloader、能承受设备变砖/丢数据风险的开发者测试**。
 仓库不提交大体积二进制（IPSW、Apple 根镜像、Data seed、3 MiB UEFI FD、
 64–100 MiB 启动镜像）。Release 资源命名与生成方式见 `docs/BUILD.md`。
 
+## 参与共建
+
+这是一个开放共建项目，欢迎以下形式的参与：
+
+- **代码 / 驱动 / 补丁**：设备层 XNU 补丁、UEFI 差异、板级驱动与构建脚本。
+  补丁登记、pin 纪律与 CI 检查见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
+- **真机测试反馈**：持有 `muyu` 真机的朋友请用 **Test report** 模板提交验证
+  结果（成功与失败都欢迎）。安全红线——纯 RAM 优先、不泄露设备标识、
+  不上传专有二进制——请先阅读。
+- **问题与功能请求**：使用 [.github/ISSUE_TEMPLATE/](.github/ISSUE_TEMPLATE/)
+  下的模板；涉及硬件行为的改动请尽量附上真机日志。
+
+所有贡献以 BSD-2-Clause-Patent 发布（inbound = outbound），详见
+[`CONTRIBUTING.md`](CONTRIBUTING.md) 第 7 节。
+
 ## 开源与许可
 
 - 本仓库代码采用 **BSD-2-Clause-Patent**，见 [`LICENSE`](LICENSE) 与

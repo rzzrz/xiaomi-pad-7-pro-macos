@@ -21,6 +21,10 @@ __pycache__/
 *.pyc
 *.dSYM/
 
+# Editor/agent tooling artifacts (never part of the repository)
+.v2c/
+.video_agent/
+
 # Inputs, images and products that never belong in Git
 *.ipsw
 *.dmg
