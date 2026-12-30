@@ -35,6 +35,7 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1
       GIT_TERMINAL_PROMPT: 0
+      PYTHONUNBUFFERED: '1'
     steps:
       - name: Check out device repository
         uses: actions/checkout@v4
@@ -134,6 +135,7 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1
       GIT_TERMINAL_PROMPT: 0
+      PYTHONUNBUFFERED: '1'
     steps:
       - name: Check out device repository
         uses: actions/checkout@v4
@@ -155,7 +157,7 @@ jobs:
           path: native-metal-src
 
       - name: Select Xcode and install host tools
-        timeout-minutes: 15
+        timeout-minutes: 20
         shell: bash
         run: |
           set -euo pipefail
@@ -163,31 +165,52 @@ jobs:
           xcodebuild -version
           sw_vers
           df -h /
-          for f in cmake ninja dtc mtools unifdef gpatch bison flex meson pkgconf; do
-            if command -v $f >/dev/null 2>&1; then echo "$f present: $(command -v $f)"; else brew install --force-bottle $f || true; fi
-          done
-          python3 -m pip install --user --break-system-packages meson ninja 2>/dev/null || python3 -m pip install --user meson ninja || true
+          if ! command -v fdtget >/dev/null; then brew install dtc; fi
+          curl -fsSL https://ftp.gnu.org/gnu/mtools/mtools-4.0.51.tar.gz -o /tmp/mtools.tar.gz
+          tar -xzf /tmp/mtools.tar.gz -C /tmp
+          cd /tmp/mtools-4.0.51
+          ./configure --prefix=/usr/local --without-x --disable-floppyd > /tmp/mtools-cfg.log 2>&1 || { tail -50 /tmp/mtools-cfg.log; exit 1; }
+          make -j4 > /tmp/mtools-make.log 2>&1 || { tail -50 /tmp/mtools-make.log; exit 1; }
+          sudo make install > /tmp/mtools-inst.log 2>&1 || { tail -50 /tmp/mtools-inst.log; exit 1; }
+          cd "$GITHUB_WORKSPACE"
+          hash -r
+          mformat -V
+
+          SHA=f246f179e1c2c3d4d3a1efa036294650dc3846e99bf1fcd93a45d0b0008f95ec
+          GHCR_TOKEN=$(curl -fsSL "https://ghcr.io/token?service=ghcr.io&scope=repository:homebrew/core/llvm/17:pull" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+          curl -fsSL -H "Authorization: Bearer $GHCR_TOKEN" "https://ghcr.io/v2/homebrew/core/llvm/17/blobs/sha256:$SHA" -o /tmp/llvm17.tar.gz
+          sudo mkdir -p /usr/local/opt/llvm17-dist
+          sudo tar -xzf /tmp/llvm17.tar.gz -C /usr/local/opt/llvm17-dist
+          LOBJ=$(find /usr/local/opt/llvm17-dist -type f -name llvm-objcopy | head -n 1)
+          LNM=$(find /usr/local/opt/llvm17-dist -type f -name llvm-nm | head -n 1)
+          LDIR=$(dirname "$LOBJ")
+          if [ -f /usr/local/opt/zstd/lib/libzstd.1.dylib ]; then sudo cp -f /usr/local/opt/zstd/lib/libzstd.1.dylib "$LDIR/../lib/" 2>/dev/null || true; fi
+          sudo ln -sf "$LOBJ" /usr/local/bin/llvm-objcopy
+          sudo ln -sf "$LNM" /usr/local/bin/llvm-nm
+          export DYLD_FALLBACK_LIBRARY_PATH="$LDIR/../lib:/usr/local/lib"
+          echo "DYLD_FALLBACK_LIBRARY_PATH=$DYLD_FALLBACK_LIBRARY_PATH" >> "$GITHUB_ENV"
+          llvm-objcopy --version
+          llvm-nm --version | head -2
+
           curl -fsSL https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz -o /tmp/ipsw.tar.gz
           mkdir -p /tmp/ipsw-bin && tar -xzf /tmp/ipsw.tar.gz -C /tmp/ipsw-bin
-          sudo mkdir -p /usr/local/bin
           sudo cp "$(find /tmp/ipsw-bin -type f -name ipsw | head -n 1)" /usr/local/bin/ipsw
           sudo chmod +x /usr/local/bin/ipsw
-          XCB="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin"
-          echo "$XCB" >> "$GITHUB_PATH"
+          ipsw version || true
+
+          python3 -m venv /tmp/pybin
+          /tmp/pybin/bin/pip install -q ninja meson
+          echo "/tmp/pybin/bin" >> "$GITHUB_PATH"
           echo "/usr/local/bin" >> "$GITHUB_PATH"
-          ls -la "$XCB"/llvm-objcopy 2>/dev/null || xcrun -f llvm-objcopy
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          ninja --version
+
+          export PATH="$HOME/.cargo/bin:$PATH"
           rustup component add rust-src || rustup toolchain install stable --profile minimal --component rust-src
           CORE="$GITHUB_WORKSPACE/UniXNU"
           DEVICE="$GITHUB_WORKSPACE/device"
-          NM="$GITHUB_WORKSPACE/native-metal-src"
           mkdir -p "$CORE/drivers/Adreno740" "$CORE/drivers/GopFramebuffer"
           cp "$DEVICE/drivers/Adreno740/NativeAdrenoABI.h" "$CORE/drivers/Adreno740/"
           cp "$DEVICE/drivers/GopFramebuffer/NativeGOPWire.h" "$CORE/drivers/GopFramebuffer/"
-          (cd "$NM" && rustup component add rust-src || true)
-          python3 --version
-          python3 -c "import tomllib; print('tomllib ok')"
-
 
       - name: Prepare Mu-Silicium and fetch UniXNU modules and IPSW
         shell: bash
