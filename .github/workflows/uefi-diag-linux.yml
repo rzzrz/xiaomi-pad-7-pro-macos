@@ -102,7 +102,9 @@ jobs:
             if [ -n "$p" ]; then ln -sf "$p" "/tmp/clangbin/$tool"; fi
           done
           ls -la /tmp/clangbin
-          export CLANG_BIN=/tmp/clangbin
+          export CLANG_BIN=/tmp/clangbin/
+          /tmp/clangbin/clang --version | head -1
+          /tmp/clangbin/lld-link --version
           export PATH="/tmp/clangbin:$EDK_TOOLS_PATH/BinWrappers/PosixLike:$PATH"
 
           make -C "$EDK_TOOLS_PATH/Source/C" -j$(nproc) > /tmp/basetools.log 2>&1 || { tail -80 /tmp/basetools.log; exit 1; }
