@@ -15,6 +15,9 @@ on:
       run_userdata:
         description: 'Run userdata root image job'
         default: 'true'
+      run_images:
+        description: 'Run kernel, payload and StageA image job'
+        default: 'true'
 
 permissions:
   contents: read
@@ -121,6 +124,7 @@ jobs:
             out-macos/muyu/**/userdata/*.json
 
   images:
+    if: ${{ inputs.run_images != 'false' }}
     runs-on: macos-26
     timeout-minutes: 360
     env:
