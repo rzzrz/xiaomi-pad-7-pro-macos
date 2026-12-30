@@ -108,16 +108,20 @@ jobs:
           make -C "$EDK_TOOLS_PATH/Source/C" -j$(nproc) > /tmp/basetools.log 2>&1 || { tail -80 /tmp/basetools.log; exit 1; }
           ls -la "$EDK_TOOLS_PATH/Source/C/bin/GenFw"
 
-          build -p Platforms/Xiaomi/muyuPkg/muyu.dsc -a AARCH64 -b DEBUG -t CLANGPDB -n 4 \
-            -D FD_BASE=0xa7100000 -D FD_SIZE=0x300000 -D FD_BLOCKS=768 \
-            -D ENABLE_SECUREBOOT=1 -D DEVICE_MODEL=muyu -D MEMORY_PROTECTION=TRUE -D SHIP_MODE=FALSE -D BUILDID_STRING=muyu-research \
-            > /tmp/firmware-linux.log 2>&1
+          curl -fsSL "https://github.com/microsoft/mu_crypto_release/releases/download/v1.2.0-OneCrypto/OneCrypto-Accelerated.zip" -o /tmp/onecrypto.zip
+          echo "7ef5c2a45711032904008700a89d3c33b93e7329b847199fe59dd71b1ba40d3b  /tmp/onecrypto.zip" | sha256sum -c -
+          python3 -c "import zipfile; zipfile.ZipFile('/tmp/onecrypto.zip').extractall('onecrypto-bin')"
+          ls -la "$UEFI/onecrypto-bin/DEBUG/AARCH64/OneCryptoBin/OneCryptoBinDxe.inf"
+
+          build -p Platforms/Xiaomi/muyuPkg/muyu.dsc -a AARCH64 -b DEBUG -t CLANGPDB -n $(nproc) -D FD_BASE=0xa7100000 -D FD_SIZE=0x300000 -D FD_BLOCKS=768 -D ENABLE_SECUREBOOT=1 -D DEVICE_MODEL=muyu -D MEMORY_PROTECTION=TRUE -D SHIP_MODE=FALSE -D BUILDID_STRING=muyu-research -D ONE_CRYPTO_PATH="$UEFI/onecrypto-bin" > /tmp/firmware-linux.log 2>&1
           RC=$?
           echo "build exit: $RC"
-          tail -n 200 /tmp/firmware-linux.log
+          tail -n 150 /tmp/firmware-linux.log
 
           FD="$UEFI/Build/muyuPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd"
-          if [ -f "$FD" ]; then ls -la "$FD"; fi
-          gh release create runtime-v1 -R rzzrz/muyu-private-inputs --title "UniXNU muyu runtime artifacts" --notes "Build artifacts and state" || true
-          gh release upload runtime-v1 -R rzzrz/muyu-private-inputs --clobber /tmp/firmware-linux.log /tmp/basetools.log || true
+          if [ -f "$FD" ]; then ls -la "$FD"; cp "$FD" /tmp/linux-SILICIUM_UEFI.fd; sha256sum /tmp/linux-SILICIUM_UEFI.fd; fi
+          gh release view runtime-v1 -R rzzrz/muyu-private-inputs || gh release create runtime-v1 -R rzzrz/muyu-private-inputs --title "UniXNU muyu runtime artifacts" --notes "Build artifacts and state"
+          UP=(/tmp/firmware-linux.log /tmp/basetools.log)
+          if [ -f /tmp/linux-SILICIUM_UEFI.fd ]; then UP+=(/tmp/linux-SILICIUM_UEFI.fd); fi
+          gh release upload runtime-v1 -R rzzrz/muyu-private-inputs --clobber "${UP[@]}" || true
           exit $RC
