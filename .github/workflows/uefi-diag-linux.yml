@@ -32,12 +32,13 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          set +e
           UEFI="$GITHUB_WORKSPACE/uefi-muyu"
           EDK2="$UEFI/Mu_Basecore"
           cd "$UEFI"
-          git -C "$EDK2" apply Resources/MuPatches/Boot-Manager.patch || true
-          git -C "$EDK2" apply Resources/MuPatches/Timer.patch || true
-          git -C "$EDK2" apply Resources/MuPatches/Usb-Bus.patch || true
+          git -C "$EDK2" apply "$UEFI/Resources/MuPatches/Boot-Manager.patch"
+          git -C "$EDK2" apply "$UEFI/Resources/MuPatches/Timer.patch"
+          git -C "$EDK2" apply "$UEFI/Resources/MuPatches/Usb-Bus.patch"
 
           python3 - <<'PY'
           from pathlib import Path
@@ -60,7 +61,7 @@ jobs:
 
           mkdir -p /tmp/clangbin
           for tool in clang clang++ lld-link llvm-lib llvm-rc llvm-objcopy; do
-            p=$(find /usr/lib/llvm-* -type f -name "$tool" 2>/dev/null | sort -V | tail -n 1 || true)
+            p=$(find /usr/lib/llvm-*/bin -maxdepth 1 -name "$tool" -type f 2>/dev/null | sort -V | tail -n 1 || true)
             if [ -z "$p" ]; then p=$(command -v "${tool}-18" || command -v "$tool" || true); fi
             echo "link $tool -> $p"
             if [ -n "$p" ]; then ln -sf "$p" "/tmp/clangbin/$tool"; fi
