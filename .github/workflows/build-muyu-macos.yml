@@ -65,6 +65,21 @@ jobs:
           DEVICE="$GITHUB_WORKSPACE/device"
           OUT="$GITHUB_WORKSPACE/out-macos"
           cd "$CORE"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          mu = Path(os.environ["GITHUB_WORKSPACE"]) / "uefi-muyu" / "Mu_Basecore"
+          inf = mu / "ArmPkg/Library/ArmPsciResetSystemLib/ArmPsciResetSystemLib.inf"
+          t = inf.read_text()
+          if "LIBRARY_CLASS                  = HwResetSystemLib" not in t:
+              t = t.replace("  LIBRARY_CLASS                  = ResetSystemLib", "  LIBRARY_CLASS                  = ResetSystemLib
+  LIBRARY_CLASS                  = HwResetSystemLib", 1)
+              inf.write_text(t)
+          gw = mu / "BaseTools/BinWrappers/PosixLike/GenericShellWrapper"
+          g = gw.read_text().replace("BASH_SOURCE[-1]", "BASH_SOURCE[1]")
+          gw.write_text(g)
+          print("Applied Mu_Basecore HwResetSystemLib + bash3.2 GenericShellWrapper fixups")
+          PY
           ./unixnu defconfig muyu_macos_4k_defconfig --os macos-27.3-26C5035r -D "$DEVICE" --out "$OUT" \
             --local-module "driver:ArmDTPlatform=$DEVICE/drivers/ArmDTPlatform" \
             --local-module "driver:GopFramebuffer=$DEVICE/drivers/GopFramebuffer" \
