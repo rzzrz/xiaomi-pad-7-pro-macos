@@ -1,0 +1,21 @@
+name: probe-runners
+on:
+  push:
+    branches:
+      - 'probe-*'
+jobs:
+  p15:
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - run: sw_vers && uname -m
+  p14:
+    runs-on: macos-14
+    timeout-minutes: 5
+    steps:
+      - run: sw_vers && uname -m
+  pm:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: sw_vers && uname -m
