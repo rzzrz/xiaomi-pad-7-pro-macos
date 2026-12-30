@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   uefi:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       GIT_TERMINAL_PROMPT: 0
@@ -19,7 +19,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y clang lld llvm dtc mtools nasm python3-pip uuid-dev bison flex
+          sudo apt-get install -y clang lld llvm device-tree-compiler mtools nasm python3-pip uuid-dev bison flex
           git clone --depth 1 https://github.com/Project-Silicium/Mu-Silicium.git uefi-muyu
           cd uefi-muyu
           git submodule update --init --depth 1 -j8
