@@ -44,7 +44,9 @@ jobs:
           from pathlib import Path
           import os
 
-          mu = Path("Mu_Basecore")
+          mu = Path(os.environ["GITHUB_WORKSPACE"]) / "uefi-muyu" / "Mu_Basecore"
+          if not mu.is_dir():
+              mu = Path("Mu_Basecore")
           inf = mu / "ArmPkg/Library/ArmPsciResetSystemLib/ArmPsciResetSystemLib.inf"
           t = inf.read_text()
           if "LIBRARY_CLASS                  = HwResetSystemLib" not in t:
@@ -54,27 +56,34 @@ jobs:
           gw.write_text(gw.read_text().replace("BASH_SOURCE[-1]", "BASH_SOURCE[1]"))
           print("Applied Mu_Basecore HwResetSystemLib + bash3.2 wrapper fixes")
 
+          # 1) Synchronous stderr write in EdkLogger.error (bypasses broken LogQ agent)
+          el = mu / "BaseTools/Source/Python/Common/EdkLogger.py"
+          et = el.read_text()
+          if "EDK_ERROR_SYNC" not in et:
+              old_sig = "def error(ToolName, ErrorCode, Message=None, File=None, Line=None, ExtraData=None, RaiseError=IsRaiseError):\n"
+              new_sig = old_sig + "    import os as _os\n    _os.write(2, ('\\nEDK_ERROR_SYNC: code=%s msg=%s file=%s line=%s extra=%s\\n' % (ErrorCode, Message, File, Line, ExtraData)).encode('utf-8', 'replace'))\n"
+              assert old_sig in et, "EdkLogger.error signature mismatch"
+              et = et.replace(old_sig, new_sig, 1)
+              el.write_text(et)
+          print("Patched EdkLogger.error sync write")
+
+          # 2) build.py all silent returns / except branches write to fd 2
           bp = mu / "BaseTools/Source/Python/build/build.py"
           bt = bp.read_text()
-          if "=== DIRECT_FATAL ===" not in bt:
-              nl = "chr(10)"
-              m1 = "    except FatalError as X:\n"
-              r1 = m1 + "        import os as _os, traceback as _tb\n        _os.write(2, (" + nl + " + '=== DIRECT_FATAL ===' + " + nl + " + repr(X) + " + nl + " + 'MSG=' + str(getattr(X, 'message', '')) + " + nl + " + _tb.format_exc() + " + nl + " + '=== END FATAL ===' + " + nl + ").encode())\n"
-              assert m1 in bt
-              bt = bt.replace(m1, r1, 1)
-              m2 = "    except Warning as X:\n"
-              r2 = m2 + "        import os as _os, traceback as _tb\n        _os.write(2, (" + nl + " + '=== DIRECT_WARN ===' + " + nl + " + str(getattr(X, 'Message', X)) + " + nl + " + _tb.format_exc() + " + nl + ").encode())\n"
-              assert m2 in bt
-              bt = bt.replace(m2, r2, 1)
-              m3 = "    except:\n        if MyBuild is not None:"
-              r3 = "    except:\n        import os as _os, traceback as _tb\n        _os.write(2, (" + nl + " + '=== DIRECT_EXC ===' + " + nl + " + _tb.format_exc() + " + nl + ").encode())\n        if MyBuild is not None:"
-              assert m3 in bt
-              bt = bt.replace(m3, r3, 1)
-              m4 = "    Log_Agent.kill()\n"
-              assert m4 in bt
-              bt = bt.replace(m4, "    time.sleep(2)\n" + m4, 1)
+          if "DIRECT_FATAL_V2" not in bt:
+              reps = [
+                  ("    except OSError as X:\n        ReturnCode = RESOURCE_UNKNOWN_ERROR\n",
+                   "    except OSError as X:\n        import os as _os, traceback as _tb\n        _os.write(2, (chr(10) + 'DIRECT_OSError ' + repr(X) + chr(10) + _tb.format_exc() + chr(10)).encode())\n        ReturnCode = RESOURCE_UNKNOWN_ERROR\n"),
+                  ("    except FatalError as X:\n",
+                   "    except FatalError as X:\n        import os as _os, traceback as _tb\n        _os.write(2, (chr(10) + 'DIRECT_FATAL_V2 ' + repr(X) + chr(10) + _tb.format_exc() + chr(10)).encode())\n"),
+                  ("        except FatalError as e:\n            return False, e.args[0]\n        except:\n            return False, UNKNOWN_ERROR\n",
+                   "        except FatalError as e:\n            import os as _os, traceback as _tb\n            _os.write(2, (chr(10) + 'DIRECT_INNER_FATAL ' + repr(e) + chr(10) + _tb.format_exc() + chr(10)).encode())\n            return False, e.args[0]\n        except:\n            import os as _os, traceback as _tb\n            _os.write(2, (chr(10) + 'DIRECT_INNER_EXC' + chr(10) + _tb.format_exc() + chr(10)).encode())\n            return False, UNKNOWN_ERROR\n"),
+              ]
+              for m, r in reps:
+                  assert m in bt, f"missing snippet: {m[:50]}"
+                  bt = bt.replace(m, r)
               bp.write_text(bt)
-          print("Patched build.py direct stderr diagnostics")
+          print("Patched build.py silent branches")
           PY
 
           export WORKSPACE="$UEFI"
