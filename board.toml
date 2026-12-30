@@ -742,8 +742,8 @@ chip_id = "207"
 # Boot speed matters more than headroom here: the SystemBoot coalition's boot tasks are killed with
 # SIGTRAP when they overrun their deadline, and the 4.6 GiB window made early boot much slower than
 # the 3 GiB one that actually reached the lock screen (2026-10-25 measurement).
-owned_memory_size = "0x280000000"     # 2026-12-28: 10 GiB window (0x880000000..0xB00000000) covering all high DRAM of the 12 GB unit; UEFI MemoryMapLib now declares the five high-bank Conventional rows, and the 4K pmap-bootstrap-32p patch covers up to 14 GiB.
-owned_memory_excluded_ranges = 64     # DarwinBoot fills gaps/reserved inside the span (the three small high-bank gaps + low holes); loader_inputs lets it exclude payload/initrd safely.
+owned_memory_size = "0x180000000"     # 2026-12-28: 10 GiB window (0x880000000..0xB00000000) covering all high DRAM of the 12 GB unit; UEFI MemoryMapLib now declares the five high-bank Conventional rows, and the 4K pmap-bootstrap-32p patch covers up to 14 GiB.
+# owned_memory_excluded_ranges disabled for r52 6 GiB baseline: owned_memory_excluded_ranges = 64     # DarwinBoot fills gaps/reserved inside the span (the three small high-bank gaps + low holes); loader_inputs lets it exclude payload/initrd safely.
 
 # Free DRAM runs outside the kernel's high window, filled by DarwinBoot.  The packaging
 # script inserts the empty 64-slot table into /chosen; gpu-pool=1 then reserves 128 MiB of
@@ -875,7 +875,7 @@ windows = [
 
 ["os_overrides"."macos-27.3-26C5035r"."payload"]
 size_mib = 256
-timeout = 1
+timeout = 5
 # macOS 27.3 (26C5035r) on muyu, first boot. This list replaces the iPadOS one of [payload]: the board's
 # storage (native-ufs-root), AppleKeyStore, touch, CPU and display/GPU switches are the same code, so
 # they stay; the iPadOS-only ones go (appsync, sheng-lite launchd policy, watchdogd, -disable_aslr,
@@ -947,8 +947,8 @@ skip_setup = true
 boot_shims = true
 wifi_target = "macos27"
 # r50: stage the native supplicant + WCN7850 firmware + LaunchDaemon plist (macos27 layout).
-wifi_tool = "scripts/build-wifi-userspace.py"
-wifi_bin_prefix = "bin"
+# wifi_tool disabled for round-1 (WCN7850 userspace not yet staged/verified)
+# wifi_bin_prefix = "bin"
 # This tablet's userdata partition is 0x38417FB000 bytes (225.02 GiB; fastboot getvar). The persistent Data store sits
 # below the 1 GiB log reserve at the end of userdata and must clear the root image (16.27 GiB with OS, SystemOS, App
 # and their .vroot tables): 16.27 + 1 leaves 207 GiB at most (scripts/seed-data-grow.py --auto picks 206). The 210 of

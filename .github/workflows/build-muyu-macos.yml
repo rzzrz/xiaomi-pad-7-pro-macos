@@ -1,0 +1,362 @@
+name: build-muyu-macos
+
+on:
+  workflow_dispatch:
+    inputs:
+      core_repo:
+        description: 'Patched UniXNU core repository'
+        default: 'rzzrz/UniXNU'
+      core_ref:
+        description: 'Patched UniXNU core ref'
+        default: 'muyu-macos-build'
+      init_data:
+        description: 'Create a new first-install Data seed (true) or reuse saved seed (false)'
+        default: 'true'
+      run_userdata:
+        description: 'Run userdata root image job'
+        default: 'true'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: muyu-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  userdata:
+    if: ${{ inputs.run_userdata != 'false' }}
+    runs-on: macos-26
+    timeout-minutes: 240
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      GIT_TERMINAL_PROMPT: 0
+    steps:
+      - name: Check out device repository
+        uses: actions/checkout@v4
+        with:
+          path: device
+
+      - name: Check out patched UniXNU core
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.core_repo }}
+          ref: ${{ inputs.core_ref }}
+          path: UniXNU
+
+      - name: Install tools and fetch sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h /
+          brew install llvm lld mtools unifdef gpatch
+          brew install blacktop/tap/ipsw
+          echo "/opt/homebrew/opt/llvm/bin" >> "$GITHUB_PATH"
+          export PATH="/opt/homebrew/opt/llvm/bin:$PATH"
+          CORE="$GITHUB_WORKSPACE/UniXNU"
+          DEVICE="$GITHUB_WORKSPACE/device"
+          OUT="$GITHUB_WORKSPACE/out-macos"
+          cd "$CORE"
+          ./unixnu defconfig muyu_macos_4k_defconfig --os macos-27.3-26C5035r -D "$DEVICE" --out "$OUT" \
+            --local-module "driver:ArmDTPlatform=$DEVICE/drivers/ArmDTPlatform" \
+            --local-module "driver:GopFramebuffer=$DEVICE/drivers/GopFramebuffer" \
+            --local-module "driver:Adreno740=$DEVICE/drivers/Adreno740" \
+            --local-module "driver:AdrenoMetal=$DEVICE/drivers/AdrenoMetal" \
+            --local-module "driver:AppleKeyStoreState=$DEVICE/drivers/AppleKeyStoreState" \
+            --local-module "kit:Sm8550Platform=$DEVICE/kits/Sm8550Platform" \
+            --local-module "kit:Sm7675Platform=$DEVICE/kits/Sm7675Platform"
+          ./unixnu fetch -D "$DEVICE" --out "$OUT"
+          ./unixnu ipsw fetch --os macos-27.3-26C5035r -D "$DEVICE" --out "$OUT"
+
+      - name: Build userdata root image and convert to sparse
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/opt/homebrew/opt/llvm/bin:$PATH"
+          CORE="$GITHUB_WORKSPACE/UniXNU"
+          DEVICE="$GITHUB_WORKSPACE/device"
+          OUT="$GITHUB_WORKSPACE/out-macos"
+          export XNU_SOURCE_STORAGE_TABLES=userdata
+          cd "$CORE"
+          ./unixnu build userdata --os macos-27.3-26C5035r -D "$DEVICE" --out "$OUT" \
+            --local-module "driver:ArmDTPlatform=$DEVICE/drivers/ArmDTPlatform" \
+            --local-module "driver:GopFramebuffer=$DEVICE/drivers/GopFramebuffer" \
+            --local-module "driver:Adreno740=$DEVICE/drivers/Adreno740" \
+            --local-module "driver:AdrenoMetal=$DEVICE/drivers/AdrenoMetal" \
+            --local-module "driver:AppleKeyStoreState=$DEVICE/drivers/AppleKeyStoreState" \
+            --local-module "kit:Sm8550Platform=$DEVICE/kits/Sm8550Platform" \
+            --local-module "kit:Sm7675Platform=$DEVICE/kits/Sm7675Platform"
+          RUN_DIR="$OUT/muyu/macos-27.3-26C5035r/muyu_macos_4k"
+          RAW="$RUN_DIR/userdata/userdata-root.img"
+          ls -lh "$RUN_DIR/userdata/"
+          python3 "$DEVICE/scripts/make-sparse-nofill.py" "$RAW" "$RUN_DIR/userdata/userdata-root.sparse"
+          rm -f "$RAW"
+          df -h /
+          cd "$RUN_DIR/userdata"
+          shasum -a 256 userdata-root.sparse > userdata-root.sparse.sha256
+          split -b 1800m -d userdata-root.sparse userdata-root.sparse.part-
+          ls -lh userdata-root.sparse.part-* userdata-root.sparse.sha256 userdata-root.json
+
+      - name: Upload userdata parts to private release
+        env:
+          GH_TOKEN: ${{ secrets.INPUTS_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create runtime-v1 --repo rzzrz/muyu-private-inputs --title "UniXNU muyu runtime artifacts" --notes "Build artifacts and state" || true
+          RUN_DIR="$GITHUB_WORKSPACE/out-macos/muyu/macos-27.3-26C5035r/muyu_macos_4k"
+          cd "$RUN_DIR/userdata"
+          gh release upload runtime-v1 --repo rzzrz/muyu-private-inputs --clobber \
+            userdata-root.sparse.part-* userdata-root.sparse.sha256 userdata-root.json
+
+      - name: Upload userdata build logs on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: userdata-logs-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            out-macos/muyu/**/logs/*.log
+            out-macos/muyu/**/userdata/*.json
+
+  images:
+    runs-on: macos-26
+    timeout-minutes: 360
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      GIT_TERMINAL_PROMPT: 0
+    steps:
+      - name: Check out device repository
+        uses: actions/checkout@v4
+        with:
+          path: device
+
+      - name: Check out patched UniXNU core
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.core_repo }}
+          ref: ${{ inputs.core_ref }}
+          path: UniXNU
+
+      - name: Check out pinned NativeMetal
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/NativeMetal
+          ref: 677cdbbbf86035ee912ffb716b95d8339c5664fe
+          path: native-metal-src
+
+      - name: Select Xcode and install host tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode* || true
+          XCODE=$(ls -d /Applications/Xcode_26.6*.app 2>/dev/null | head -n 1 || true)
+          if [ -n "$XCODE" ]; then sudo xcode-select -s "$XCODE"; fi
+          sudo xcodebuild -license accept || true
+          xcodebuild -version
+          sw_vers
+          df -h /
+          brew install llvm lld cmake ninja dtc mtools unifdef gpatch bison flex meson pkgconf
+          brew install blacktop/tap/ipsw
+          echo "/opt/homebrew/opt/llvm/bin" >> "$GITHUB_PATH"
+          echo "/opt/homebrew/opt/lld/bin" >> "$GITHUB_PATH"
+          echo "/opt/homebrew/opt/bison/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup component add rust-src || rustup toolchain install stable --profile minimal --component rust-src
+          CORE="$GITHUB_WORKSPACE/UniXNU"
+          DEVICE="$GITHUB_WORKSPACE/device"
+          NM="$GITHUB_WORKSPACE/native-metal-src"
+          mkdir -p "$CORE/drivers"
+          rm -rf "$CORE/drivers/Adreno740" "$CORE/drivers/GopFramebuffer" "$CORE/drivers/NativeMetal"
+          ln -s "$DEVICE/drivers/Adreno740" "$CORE/drivers/Adreno740"
+          ln -s "$DEVICE/drivers/GopFramebuffer" "$CORE/drivers/GopFramebuffer"
+          ln -s "$NM" "$CORE/drivers/NativeMetal"
+          (cd "$NM" && rustup component add rust-src || true)
+          python3 --version
+          python3 -c "import tomllib; print('tomllib ok')"
+
+      - name: Download private inputs and stage firmware
+        env:
+          GH_TOKEN: ${{ secrets.INPUTS_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEVICE="$GITHUB_WORKSPACE/device"
+          INP="$DEVICE/.private-inputs"
+          mkdir -p "$INP"
+          gh release download inputs-v1 -R rzzrz/muyu-private-inputs --dir "$INP" --clobber \
+            -p "gen71100_gmu.bin" -p "gen71100_sqe.fw" -p "gen71100_zap.mbn" \
+            -p "novatek_nt36532_n81a_fw_csot.bin" -p "vpu30_2v.mbn" \
+            -p "m6e-baseline-24A446.img" -p "stock-boot.img" -p "stock-vendor_boot.img"
+          ls -lh "$INP"
+          mkdir -p "$DEVICE/.cache/firmware/muyu-gpu" "$DEVICE/.cache/firmware/gpu" \
+                   "$DEVICE/.cache/firmware/novatek" "$DEVICE/.cache/firmware/muyu-video"
+          for d in "$DEVICE/.cache/firmware/muyu-gpu" "$DEVICE/.cache/firmware/gpu"; do
+            cp "$INP/gen71100_gmu.bin" "$d/gen71100_gmu.bin"
+            cp "$INP/gen71100_sqe.fw" "$d/gen71100_sqe.fw"
+            cp "$INP/gen71100_zap.mbn" "$d/gen71100_zap.mbn"
+          done
+          cp "$INP/novatek_nt36532_n81a_fw_csot.bin" "$DEVICE/.cache/firmware/novatek/novatek_nt36532_n81a_fw_csot.bin"
+          cp "$INP/vpu30_2v.mbn" "$DEVICE/.cache/firmware/muyu-video/vpu30_2v.mbn"
+
+      - name: Prepare Mu-Silicium and fetch UniXNU modules and IPSW
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:/opt/homebrew/opt/bison/bin:$PATH"
+          export GIT_TERMINAL_PROMPT=0
+          CORE="$GITHUB_WORKSPACE/UniXNU"
+          DEVICE="$GITHUB_WORKSPACE/device"
+          OUT="$GITHUB_WORKSPACE/out-macos"
+          UEFI="$GITHUB_WORKSPACE/uefi-muyu"
+          git clone https://github.com/Project-Silicium/Mu-Silicium.git "$UEFI"
+          cd "$UEFI"
+          git submodule update --init --depth 1 Binaries Common/Mu Common/Mu_OEM_Sample Mu_Basecore Silicium-ACPI Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl
+          for p in muyu-unixnu-integration.patch muyu-bds-direct-unixnu-start.patch muyu-gpu-gmu-pool.patch; do
+            if git apply --3way "$DEVICE/patches/uefi/$p"; then
+              echo "Applied UEFI patch: $p"
+            else
+              echo "WARNING: UEFI patch did not apply cleanly, reverting partial: $p"
+              git reset --hard HEAD
+            fi
+          done
+          LM=(
+            --local-module "driver:ArmDTPlatform=$DEVICE/drivers/ArmDTPlatform"
+            --local-module "driver:GopFramebuffer=$DEVICE/drivers/GopFramebuffer"
+            --local-module "driver:Adreno740=$DEVICE/drivers/Adreno740"
+            --local-module "driver:AdrenoMetal=$DEVICE/drivers/AdrenoMetal"
+            --local-module "driver:AppleKeyStoreState=$DEVICE/drivers/AppleKeyStoreState"
+            --local-module "kit:Sm8550Platform=$DEVICE/kits/Sm8550Platform"
+            --local-module "kit:Sm7675Platform=$DEVICE/kits/Sm7675Platform"
+          )
+          if [ -d "$DEVICE/drivers/Ath12kWifi" ]; then
+            LM+=(--local-module "driver:Ath12kWifi=$DEVICE/drivers/Ath12kWifi")
+          fi
+          printf '%s\n' "${LM[@]}" > "$GITHUB_WORKSPACE/lm-args.txt"
+          cd "$CORE"
+          ./unixnu defconfig muyu_macos_4k_defconfig --os macos-27.3-26C5035r -D "$DEVICE" --out "$OUT" "${LM[@]}"
+          ./unixnu fetch -D "$DEVICE" --out "$OUT" "${LM[@]}"
+          ./unixnu ipsw fetch --os macos-27.3-26C5035r -D "$DEVICE" --out "$OUT"
+
+      - name: Build UEFI package and firmware FD
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:/opt/homebrew/opt/bison/bin:$PATH"
+          CORE="$GITHUB_WORKSPACE/UniXNU"
+          DEVICE="$GITHUB_WORKSPACE/device"
+          OUT="$GITHUB_WORKSPACE/out-macos"
+          UEFI="$GITHUB_WORKSPACE/uefi-muyu"
+          LM=(--local-module "driver:ArmDTPlatform=$DEVICE/drivers/ArmDTPlatform"               --local-module "driver:GopFramebuffer=$DEVICE/drivers/GopFramebuffer"               --local-module "driver:Adreno740=$DEVICE/drivers/Adreno740"               --local-module "driver:AdrenoMetal=$DEVICE/drivers/AdrenoMetal"               --local-module "driver:AppleKeyStoreState=$DEVICE/drivers/AppleKeyStoreState"               --local-module "kit:Sm8550Platform=$DEVICE/kits/Sm8550Platform"               --local-module "kit:Sm7675Platform=$DEVICE/kits/Sm7675Platform")
+          cd "$CORE"
+          ./unixnu build package firmware --os macos-27.3-26C5035r -D "$DEVICE" --out "$OUT" \
+            --uefi "$UEFI" --edk2 "$UEFI/Mu_Basecore" \
+            --local-module "refer:edk2=$UEFI/Mu_Basecore" --skip-preflight -j 4 "${LM[@]}"
+          FD=$(find "$UEFI/Build/muyuPkg" -name SILICIUM_UEFI.fd | head -n 1)
+          ls -lh "$FD"
+          python3 -c "import sys; p=sys.argv[1]; s=len(open(p,'rb').read()); print('FD bytes:', s); assert s==3145728, s" "$FD"
+          echo "UEFI_FD=$FD" >> "$GITHUB_ENV"
+
+      - name: Build NativeMetal V2 GPU plugin
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:/opt/homebrew/opt/bison/bin:$HOME/.cargo/bin:$PATH"
+          export NATIVE_METAL_DIR="$GITHUB_WORKSPACE/native-metal-src"
+          CORE="$GITHUB_WORKSPACE/UniXNU"
+          python3 "$CORE/scripts/build-native-metal-plugin.py" \
+            --target macos27 --no-seed-cache \
+            --source "$NATIVE_METAL_DIR" \
+            --out "$GITHUB_WORKSPACE/gpu-plugin/NativeAdrenoMetal.bundle"
+          ls -la "$GITHUB_WORKSPACE/gpu-plugin/NativeAdrenoMetal.bundle"
+          echo "UNIXNU_GPU_PLUGIN_DIR=$GITHUB_WORKSPACE/gpu-plugin" >> "$GITHUB_ENV"
+
+      - name: Build kernel, runtime payload (StageA inputs)
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:/opt/homebrew/opt/bison/bin:$HOME/.cargo/bin:$PATH"
+          export NATIVE_METAL_DIR="$GITHUB_WORKSPACE/native-metal-src"
+          export UNIXNU_GPU_PLUGIN_DIR="$GITHUB_WORKSPACE/gpu-plugin"
+          export ADRENO_BUNDLE_NAME="NativeAdrenoMetal.bundle"
+          export XNU_SOURCE_STORAGE_TABLES=userdata
+          export MUYU_LLVM_OBJCOPY="$(command -v llvm-objcopy)"
+          export UNIXNU_OUT="$GITHUB_WORKSPACE/out-macos"
+          CORE="$GITHUB_WORKSPACE/UniXNU"
+          DEVICE="$GITHUB_WORKSPACE/device"
+          OUT="$GITHUB_WORKSPACE/out-macos"
+          RUN_DIR="$OUT/muyu/macos-27.3-26C5035r/muyu_macos_4k"
+          LM=(--local-module "driver:ArmDTPlatform=$DEVICE/drivers/ArmDTPlatform" \
+              --local-module "driver:GopFramebuffer=$DEVICE/drivers/GopFramebuffer" \
+              --local-module "driver:Adreno740=$DEVICE/drivers/Adreno740" \
+              --local-module "driver:AdrenoMetal=$DEVICE/drivers/AdrenoMetal" \
+              --local-module "driver:AppleKeyStoreState=$DEVICE/drivers/AppleKeyStoreState" \
+              --local-module "kit:Sm8550Platform=$DEVICE/kits/Sm8550Platform" \
+              --local-module "kit:Sm7675Platform=$DEVICE/kits/Sm7675Platform")
+          if [ -d "$DEVICE/drivers/Ath12kWifi" ]; then
+            LM+=(--local-module "driver:Ath12kWifi=$DEVICE/drivers/Ath12kWifi")
+          fi
+          cd "$CORE"
+          if [ "${{ inputs.init_data }}" = "true" ]; then
+            ./unixnu build kernel payload --init-data --unique-chip-id 123456789abcdef --os macos-27.3-26C5035r -D "$DEVICE" --out "$OUT" "${LM[@]}"
+          else
+            export GH_TOKEN="${{ secrets.INPUTS_TOKEN }}"
+            mkdir -p "$GITHUB_WORKSPACE/seed-cache"
+            gh release download runtime-v1 -R rzzrz/muyu-private-inputs -p "data.dbr" --dir "$GITHUB_WORKSPACE/seed-cache" --clobber
+            ./unixnu build kernel payload --data-ramdisk "$GITHUB_WORKSPACE/seed-cache/data.dbr" --unique-chip-id 123456789abcdef --os macos-27.3-26C5035r -D "$DEVICE" --out "$OUT" "${LM[@]}"
+          fi
+          ls -lh "$RUN_DIR/kernel/" "$RUN_DIR/payload/" "$RUN_DIR/runtime/"
+
+      - name: Compose StageA RAM-boot v0 image
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:$PATH"
+          DEVICE="$GITHUB_WORKSPACE/device"
+          CORE="$GITHUB_WORKSPACE/UniXNU"
+          OUT="$GITHUB_WORKSPACE/out-macos"
+          export UNIXNU_CORE="$CORE"
+          export UNIXNU_OUT="$OUT"
+          export UNIXNU_BASE_V0="$DEVICE/.private-inputs/m6e-baseline-24A446.img"
+          export UNIXNU_FD="$UEFI_FD"
+          export MU_BASECORE="$GITHUB_WORKSPACE/uefi-muyu/Mu_Basecore"
+          bash "$DEVICE/scripts/macos/compose-stagea.sh"
+          ls -lh "$OUT/stagea/"
+
+      - name: Upload kernel, payload, seed and StageA to private release
+        env:
+          GH_TOKEN: ${{ secrets.INPUTS_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create runtime-v1 --repo rzzrz/muyu-private-inputs --title "UniXNU muyu runtime artifacts" --notes "Build artifacts and state" || true
+          OUT="$GITHUB_WORKSPACE/out-macos"
+          RUN_DIR="$OUT/muyu/macos-27.3-26C5035r/muyu_macos_4k"
+          UP="$GITHUB_WORKSPACE/upload-staging"
+          mkdir -p "$UP"
+          cp "$OUT/stagea/muyu-macos-stageA.img" "$UP/stageA.img"
+          cp "$OUT/stagea/muyu-macos-stageA.img.json" "$UP/stageA.img.json"
+          cp "$RUN_DIR/kernel/kernel.macho" "$UP/kernel.macho"
+          cp "$RUN_DIR/kernel/kernel.json" "$UP/kernel.json"
+          cp "$RUN_DIR/payload/payload.img" "$UP/payload.img"
+          if [ -f "$RUN_DIR/payload/payload.packed" ]; then cp "$RUN_DIR/payload/payload.packed" "$UP/payload.packed"; fi
+          cp "$RUN_DIR/runtime/data.dbr" "$UP/data.dbr"
+          if [ -f "$RUN_DIR/runtime/owner-trust.bundle" ]; then cp "$RUN_DIR/runtime/owner-trust.bundle" "$UP/owner-trust.bundle"; fi
+          (cd "$UP" && shasum -a 256 * > SHA256SUMS-images.txt)
+          gh release upload runtime-v1 --repo rzzrz/muyu-private-inputs --clobber "$UP"/*
+
+      - name: Upload build logs (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: images-logs-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            out-macos/**/logs/*.log
+            out-macos/**/kernel/*.json
+            out-macos/**/payload/*.json
+            out-macos/**/runtime/*.json
+            out-macos/stagea/*.json
