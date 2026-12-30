@@ -155,17 +155,18 @@ jobs:
           path: native-metal-src
 
       - name: Select Xcode and install host tools
+        timeout-minutes: 15
         shell: bash
         run: |
           set -euo pipefail
           ls -d /Applications/Xcode* || true
-          XCODE=$(ls -d /Applications/Xcode_26.6*.app 2>/dev/null | head -n 1 || true)
-          if [ -n "$XCODE" ]; then sudo xcode-select -s "$XCODE"; fi
-          sudo xcodebuild -license accept || true
           xcodebuild -version
           sw_vers
           df -h /
-          for f in cmake ninja dtc mtools unifdef gpatch bison flex meson pkgconf; do brew list $f >/dev/null 2>&1 || brew install --force-bottle $f || brew install $f; done
+          for f in cmake ninja dtc mtools unifdef gpatch bison flex meson pkgconf; do
+            if command -v $f >/dev/null 2>&1; then echo "$f present: $(command -v $f)"; else brew install --force-bottle $f || true; fi
+          done
+          python3 -m pip install --user --break-system-packages meson ninja 2>/dev/null || python3 -m pip install --user meson ninja || true
           curl -fsSL https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz -o /tmp/ipsw.tar.gz
           mkdir -p /tmp/ipsw-bin && tar -xzf /tmp/ipsw.tar.gz -C /tmp/ipsw-bin
           sudo mkdir -p /usr/local/bin
