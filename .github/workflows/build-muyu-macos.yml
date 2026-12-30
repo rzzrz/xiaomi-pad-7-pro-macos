@@ -29,7 +29,7 @@ concurrency:
 jobs:
   userdata:
     if: ${{ inputs.run_userdata != 'false' }}
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 240
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
@@ -55,8 +55,8 @@ jobs:
           df -h /
           brew install llvm lld mtools unifdef gpatch
           brew install blacktop/tap/ipsw
-          echo "/opt/homebrew/opt/llvm/bin" >> "$GITHUB_PATH"
-          export PATH="/opt/homebrew/opt/llvm/bin:$PATH"
+          echo "$(brew --prefix)/opt/llvm/bin" >> "$GITHUB_PATH"
+          export PATH="$(brew --prefix)/opt/llvm/bin:$PATH"
           CORE="$GITHUB_WORKSPACE/UniXNU"
           DEVICE="$GITHUB_WORKSPACE/device"
           OUT="$GITHUB_WORKSPACE/out-macos"
@@ -76,7 +76,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export PATH="/opt/homebrew/opt/llvm/bin:$PATH"
+          export PATH="$(brew --prefix)/opt/llvm/bin:$PATH"
           CORE="$GITHUB_WORKSPACE/UniXNU"
           DEVICE="$GITHUB_WORKSPACE/device"
           OUT="$GITHUB_WORKSPACE/out-macos"
@@ -125,7 +125,7 @@ jobs:
 
   images:
     if: ${{ inputs.run_images != 'false' }}
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 360
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
@@ -164,9 +164,10 @@ jobs:
           df -h /
           brew install llvm lld cmake ninja dtc mtools unifdef gpatch bison flex meson pkgconf
           brew install blacktop/tap/ipsw
-          echo "/opt/homebrew/opt/llvm/bin" >> "$GITHUB_PATH"
-          echo "/opt/homebrew/opt/lld/bin" >> "$GITHUB_PATH"
-          echo "/opt/homebrew/opt/bison/bin" >> "$GITHUB_PATH"
+          BP="$(brew --prefix)"
+          echo "$BP/opt/llvm/bin" >> "$GITHUB_PATH"
+          echo "$BP/opt/lld/bin" >> "$GITHUB_PATH"
+          echo "$BP/opt/bison/bin" >> "$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           rustup component add rust-src || rustup toolchain install stable --profile minimal --component rust-src
           CORE="$GITHUB_WORKSPACE/UniXNU"
@@ -184,7 +185,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export PATH="/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:/opt/homebrew/opt/bison/bin:$PATH"
+          export PATH="$(brew --prefix)/opt/llvm/bin:$(brew --prefix)/opt/lld/bin:$(brew --prefix)/opt/bison/bin:$PATH"
           export GIT_TERMINAL_PROMPT=0
           CORE="$GITHUB_WORKSPACE/UniXNU"
           DEVICE="$GITHUB_WORKSPACE/device"
@@ -223,7 +224,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export PATH="/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:/opt/homebrew/opt/bison/bin:$PATH"
+          export PATH="$(brew --prefix)/opt/llvm/bin:$(brew --prefix)/opt/lld/bin:$(brew --prefix)/opt/bison/bin:$PATH"
           CORE="$GITHUB_WORKSPACE/UniXNU"
           DEVICE="$GITHUB_WORKSPACE/device"
           OUT="$GITHUB_WORKSPACE/out-macos"
@@ -242,7 +243,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export PATH="/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:/opt/homebrew/opt/bison/bin:$HOME/.cargo/bin:$PATH"
+          export PATH="$(brew --prefix)/opt/llvm/bin:$(brew --prefix)/opt/lld/bin:$(brew --prefix)/opt/bison/bin:$HOME/.cargo/bin:$PATH"
           export NATIVE_METAL_DIR="$GITHUB_WORKSPACE/native-metal-src"
           CORE="$GITHUB_WORKSPACE/UniXNU"
           python3 "$CORE/scripts/build-native-metal-plugin.py" \
@@ -285,7 +286,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export PATH="/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:/opt/homebrew/opt/bison/bin:$HOME/.cargo/bin:$PATH"
+          export PATH="$(brew --prefix)/opt/llvm/bin:$(brew --prefix)/opt/lld/bin:$(brew --prefix)/opt/bison/bin:$HOME/.cargo/bin:$PATH"
           export NATIVE_METAL_DIR="$GITHUB_WORKSPACE/native-metal-src"
           export UNIXNU_GPU_PLUGIN_DIR="$GITHUB_WORKSPACE/gpu-plugin"
           export ADRENO_BUNDLE_NAME="NativeAdrenoMetal.bundle"
@@ -321,7 +322,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export PATH="/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:$PATH"
+          export PATH="$(brew --prefix)/opt/llvm/bin:$(brew --prefix)/opt/lld/bin:$PATH"
           DEVICE="$GITHUB_WORKSPACE/device"
           CORE="$GITHUB_WORKSPACE/UniXNU"
           OUT="$GITHUB_WORKSPACE/out-macos"
