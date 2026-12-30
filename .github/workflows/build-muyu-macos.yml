@@ -295,6 +295,10 @@ jobs:
           DEVICE="$GITHUB_WORKSPACE/device"
           OUT="$GITHUB_WORKSPACE/out-macos"
           UEFI="$GITHUB_WORKSPACE/uefi-muyu"
+          curl -fsSL "https://github.com/microsoft/mu_crypto_release/releases/download/v1.2.0-OneCrypto/OneCrypto-Accelerated.zip" -o /tmp/onecrypto.zip
+          python3 -c "import hashlib,zipfile; d=open('/tmp/onecrypto.zip','rb').read(); assert hashlib.sha256(d).hexdigest()=='7ef5c2a45711032904008700a89d3c33b93e7329b847199fe59dd71b1ba40d3b'; zipfile.ZipFile('/tmp/onecrypto.zip').extractall('$UEFI/onecrypto-bin')"
+          export UNIXNU_FIRMWARE_DEFINES="ONE_CRYPTO_PATH=$UEFI/onecrypto-bin"
+          ls -la "$UEFI/onecrypto-bin/DEBUG/AARCH64/OneCryptoBin/OneCryptoBinDxe.inf"
           LM=(--local-module "driver:ArmDTPlatform=$DEVICE/drivers/ArmDTPlatform" \
               --local-module "driver:GopFramebuffer=$DEVICE/drivers/GopFramebuffer" \
               --local-module "driver:Adreno740=$DEVICE/drivers/Adreno740" \
