@@ -53,10 +53,13 @@ jobs:
         run: |
           set -euo pipefail
           df -h /
-          brew install llvm lld mtools unifdef gpatch
-          brew install blacktop/tap/ipsw
-          echo "$(brew --prefix)/opt/llvm/bin" >> "$GITHUB_PATH"
-          export PATH="$(brew --prefix)/opt/llvm/bin:$PATH"
+          for f in dtc mtools unifdef gpatch; do brew list $f >/dev/null 2>&1 || brew install --force-bottle $f || brew install $f; done
+          curl -fsSL https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz -o /tmp/ipsw.tar.gz
+          mkdir -p /tmp/ipsw-bin && tar -xzf /tmp/ipsw.tar.gz -C /tmp/ipsw-bin
+          sudo mkdir -p /usr/local/bin
+          sudo cp "$(find /tmp/ipsw-bin -type f -name ipsw | head -n 1)" /usr/local/bin/ipsw
+          sudo chmod +x /usr/local/bin/ipsw
+          ipsw version || /usr/local/bin/ipsw --help | head -3
           CORE="$GITHUB_WORKSPACE/UniXNU"
           DEVICE="$GITHUB_WORKSPACE/device"
           OUT="$GITHUB_WORKSPACE/out-macos"
@@ -76,7 +79,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export PATH="$(brew --prefix)/opt/llvm/bin:$PATH"
+          export PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin:/usr/local/bin:$PATH"
           CORE="$GITHUB_WORKSPACE/UniXNU"
           DEVICE="$GITHUB_WORKSPACE/device"
           OUT="$GITHUB_WORKSPACE/out-macos"
@@ -162,12 +165,16 @@ jobs:
           xcodebuild -version
           sw_vers
           df -h /
-          brew install llvm lld cmake ninja dtc mtools unifdef gpatch bison flex meson pkgconf
-          brew install blacktop/tap/ipsw
-          BP="$(brew --prefix)"
-          echo "$BP/opt/llvm/bin" >> "$GITHUB_PATH"
-          echo "$BP/opt/lld/bin" >> "$GITHUB_PATH"
-          echo "$BP/opt/bison/bin" >> "$GITHUB_PATH"
+          for f in cmake ninja dtc mtools unifdef gpatch bison flex meson pkgconf; do brew list $f >/dev/null 2>&1 || brew install --force-bottle $f || brew install $f; done
+          curl -fsSL https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz -o /tmp/ipsw.tar.gz
+          mkdir -p /tmp/ipsw-bin && tar -xzf /tmp/ipsw.tar.gz -C /tmp/ipsw-bin
+          sudo mkdir -p /usr/local/bin
+          sudo cp "$(find /tmp/ipsw-bin -type f -name ipsw | head -n 1)" /usr/local/bin/ipsw
+          sudo chmod +x /usr/local/bin/ipsw
+          XCB="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin"
+          echo "$XCB" >> "$GITHUB_PATH"
+          echo "/usr/local/bin" >> "$GITHUB_PATH"
+          ls -la "$XCB"/llvm-objcopy 2>/dev/null || xcrun -f llvm-objcopy
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           rustup component add rust-src || rustup toolchain install stable --profile minimal --component rust-src
           CORE="$GITHUB_WORKSPACE/UniXNU"
@@ -185,7 +192,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export PATH="$(brew --prefix)/opt/llvm/bin:$(brew --prefix)/opt/lld/bin:$(brew --prefix)/opt/bison/bin:$PATH"
+          export PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin:/usr/local/bin:$(brew --prefix)/bin:$PATH"
           export GIT_TERMINAL_PROMPT=0
           CORE="$GITHUB_WORKSPACE/UniXNU"
           DEVICE="$GITHUB_WORKSPACE/device"
@@ -224,7 +231,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export PATH="$(brew --prefix)/opt/llvm/bin:$(brew --prefix)/opt/lld/bin:$(brew --prefix)/opt/bison/bin:$PATH"
+          export PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin:/usr/local/bin:$(brew --prefix)/bin:$PATH"
           CORE="$GITHUB_WORKSPACE/UniXNU"
           DEVICE="$GITHUB_WORKSPACE/device"
           OUT="$GITHUB_WORKSPACE/out-macos"
@@ -243,7 +250,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export PATH="$(brew --prefix)/opt/llvm/bin:$(brew --prefix)/opt/lld/bin:$(brew --prefix)/opt/bison/bin:$HOME/.cargo/bin:$PATH"
+          export PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin:/usr/local/bin:$(brew --prefix)/bin:$HOME/.cargo/bin:$PATH"
           export NATIVE_METAL_DIR="$GITHUB_WORKSPACE/native-metal-src"
           CORE="$GITHUB_WORKSPACE/UniXNU"
           python3 "$CORE/scripts/build-native-metal-plugin.py" \
@@ -286,12 +293,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export PATH="$(brew --prefix)/opt/llvm/bin:$(brew --prefix)/opt/lld/bin:$(brew --prefix)/opt/bison/bin:$HOME/.cargo/bin:$PATH"
+          export PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin:/usr/local/bin:$(brew --prefix)/bin:$HOME/.cargo/bin:$PATH"
           export NATIVE_METAL_DIR="$GITHUB_WORKSPACE/native-metal-src"
           export UNIXNU_GPU_PLUGIN_DIR="$GITHUB_WORKSPACE/gpu-plugin"
           export ADRENO_BUNDLE_NAME="NativeAdrenoMetal.bundle"
           export XNU_SOURCE_STORAGE_TABLES=userdata
-          export MUYU_LLVM_OBJCOPY="$(command -v llvm-objcopy)"
+          export MUYU_LLVM_OBJCOPY="$(command -v llvm-objcopy || xcrun -f llvm-objcopy)"
           export UNIXNU_OUT="$GITHUB_WORKSPACE/out-macos"
           CORE="$GITHUB_WORKSPACE/UniXNU"
           DEVICE="$GITHUB_WORKSPACE/device"
@@ -322,7 +329,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export PATH="$(brew --prefix)/opt/llvm/bin:$(brew --prefix)/opt/lld/bin:$PATH"
+          export PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin:/usr/local/bin:$(brew --prefix)/bin:$PATH"
           DEVICE="$GITHUB_WORKSPACE/device"
           CORE="$GITHUB_WORKSPACE/UniXNU"
           OUT="$GITHUB_WORKSPACE/out-macos"
