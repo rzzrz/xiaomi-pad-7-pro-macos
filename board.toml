@@ -259,7 +259,11 @@ dsc = "Platforms/Xiaomi/muyuPkg/muyu.dsc"
 fd = "Build/muyuPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
 preflight = []
 submodules = []  # initialized recursively by workflow before build
-patches = []  # Mu-Silicium main already merged these patches
+patches = [
+  "Resources/MuPatches/Boot-Manager.patch",
+  "Resources/MuPatches/Timer.patch",
+  "Resources/MuPatches/Usb-Bus.patch",
+]
 packages = [
   "{uefi}/Mu_Basecore",
   "{uefi}",
