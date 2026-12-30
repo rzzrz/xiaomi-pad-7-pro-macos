@@ -197,7 +197,14 @@ jobs:
 
           export PATH="$HOME/.cargo/bin:$PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          rustup component add rust-src || rustup toolchain install stable --profile minimal --component rust-src
+          python3 - <<'RUST'
+          import subprocess
+          try:
+              subprocess.run(["rustup", "component", "add", "rust-src"], timeout=90, check=True)
+              print("rust-src installed")
+          except Exception as e:
+              print("WARN: rust-src skipped to avoid hang:", e)
+          RUST
           } 2>&1 | tee "$GITHUB_WORKSPACE/logs-live/00_tools.log"
 
       - name: Prepare Mu-Silicium and UniXNU modules and IPSW
