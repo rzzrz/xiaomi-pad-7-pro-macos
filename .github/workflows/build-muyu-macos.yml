@@ -219,6 +219,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import os
+
           mu = Path(os.environ["GITHUB_WORKSPACE"]) / "uefi-muyu" / "Mu_Basecore"
           inf = mu / "ArmPkg/Library/ArmPsciResetSystemLib/ArmPsciResetSystemLib.inf"
           t = inf.read_text()
@@ -228,6 +229,28 @@ jobs:
           gw = mu / "BaseTools/BinWrappers/PosixLike/GenericShellWrapper"
           gw.write_text(gw.read_text().replace("BASH_SOURCE[-1]", "BASH_SOURCE[1]"))
           print("Applied Mu_Basecore HwResetSystemLib + bash3.2 wrapper fixes")
+
+          bp = mu / "BaseTools/Source/Python/build/build.py"
+          bt = bp.read_text()
+          if "=== DIRECT_FATAL ===" not in bt:
+              nl = "chr(10)"
+              m1 = "    except FatalError as X:\n"
+              r1 = m1 + "        import os as _os, traceback as _tb\n        _os.write(2, (" + nl + " + '=== DIRECT_FATAL ===' + " + nl + " + repr(X) + " + nl + " + 'MSG=' + str(getattr(X, 'message', '')) + " + nl + " + _tb.format_exc() + " + nl + " + '=== END FATAL ===' + " + nl + ").encode())\n"
+              assert m1 in bt
+              bt = bt.replace(m1, r1, 1)
+              m2 = "    except Warning as X:\n"
+              r2 = m2 + "        import os as _os, traceback as _tb\n        _os.write(2, (" + nl + " + '=== DIRECT_WARN ===' + " + nl + " + str(getattr(X, 'Message', X)) + " + nl + " + _tb.format_exc() + " + nl + ").encode())\n"
+              assert m2 in bt
+              bt = bt.replace(m2, r2, 1)
+              m3 = "    except:\n        if MyBuild is not None:"
+              r3 = "    except:\n        import os as _os, traceback as _tb\n        _os.write(2, (" + nl + " + '=== DIRECT_EXC ===' + " + nl + " + _tb.format_exc() + " + nl + ").encode())\n        if MyBuild is not None:"
+              assert m3 in bt
+              bt = bt.replace(m3, r3, 1)
+              m4 = "    Log_Agent.kill()\n"
+              assert m4 in bt
+              bt = bt.replace(m4, "    time.sleep(2)\n" + m4, 1)
+              bp.write_text(bt)
+          print("Patched build.py direct stderr diagnostics")
           PY
           LM=(--local-module "driver:ArmDTPlatform=$DEVICE/drivers/ArmDTPlatform" \
               --local-module "driver:GopFramebuffer=$DEVICE/drivers/GopFramebuffer" \
