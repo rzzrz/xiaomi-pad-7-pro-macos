@@ -393,6 +393,10 @@ jobs:
           if [ -f "$RUN_DIR/payload/payload.packed" ]; then cp "$RUN_DIR/payload/payload.packed" "$UP/payload.packed"; fi
           cp "$RUN_DIR/runtime/data.dbr" "$UP/data.dbr" 2>/dev/null || true
           cp "$RUN_DIR/runtime/inputs.json" "$UP/runtime-inputs.json" 2>/dev/null || true
+          find "$OUT" -type f -name "*.log" 2>/dev/null | while read -r lf; do
+            bn=$(basename "$(dirname "$lf")")-$(basename "$lf")
+            cp "$lf" "$UP/${{ github.run_id }}-${bn}" 2>/dev/null || true
+          done
           for f in "$GITHUB_WORKSPACE"/logs-live/*.log; do
             [ -e "$f" ] || continue
             cp "$f" "$UP/${{ github.run_id }}-$(basename "$f")"
