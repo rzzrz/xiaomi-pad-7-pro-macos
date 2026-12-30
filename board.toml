@@ -165,7 +165,7 @@ sha256 = "435c7bac9a328b8a100df930b84b65b4d579e42be44785d0e60e3729291bb864"
 
 [gpu.firmware_pins."gen71100_zap.mbn"]
 bytes = 12088
-sha256 = "5cc22e4ac7cb56cf6de079fb69f544b010e345f877d861dfa5a3c6eff3b72cf4"
+sha256 = "759988036b01b6474802b995c5d0815ff6741d079771e10d17711e3c76e303b3"
 
 # Reserved: the ADT needs a matching gmu-memory node and the UEFI memory map a matching
 # "GMU Pool" entry (uke: 0xC8000000 / 32 MiB). Both are still to be added on this board.
@@ -178,7 +178,7 @@ QcomIris = "build-muyu-gop-legacy-27.py"
 [video.firmware]
 path = ".cache/firmware/muyu-video/vpu30_2v.mbn"
 bytes = 2331336
-sha256 = "900bd7ff545789b8a0c4cac214a842dfa16071f51bcdc286c12a1d520a7540e9"
+sha256 = "72285b295c37a67125d0ab3d97ee64603e88f0baf624f0ab75f718313a0175bf"
 
 [kernel.prelink]
 tool = "kits/XnuPrelink/emit_prelink.py"
