@@ -177,29 +177,6 @@ jobs:
           python3 --version
           python3 -c "import tomllib; print('tomllib ok')"
 
-      - name: Download private inputs and stage firmware
-        env:
-          GH_TOKEN: ${{ secrets.INPUTS_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          DEVICE="$GITHUB_WORKSPACE/device"
-          INP="$DEVICE/.private-inputs"
-          mkdir -p "$INP"
-          gh release download inputs-v1 -R rzzrz/muyu-private-inputs --dir "$INP" --clobber \
-            -p "gen71100_gmu.bin" -p "gen71100_sqe.fw" -p "gen71100_zap.mbn" \
-            -p "novatek_nt36532_n81a_fw_csot.bin" -p "vpu30_2v.mbn" \
-            -p "m6e-baseline-24A446.img" -p "stock-boot.img" -p "stock-vendor_boot.img"
-          ls -lh "$INP"
-          mkdir -p "$DEVICE/.cache/firmware/muyu-gpu" "$DEVICE/.cache/firmware/gpu" \
-                   "$DEVICE/.cache/firmware/novatek" "$DEVICE/.cache/firmware/muyu-video"
-          for d in "$DEVICE/.cache/firmware/muyu-gpu" "$DEVICE/.cache/firmware/gpu"; do
-            cp "$INP/gen71100_gmu.bin" "$d/gen71100_gmu.bin"
-            cp "$INP/gen71100_sqe.fw" "$d/gen71100_sqe.fw"
-            cp "$INP/gen71100_zap.mbn" "$d/gen71100_zap.mbn"
-          done
-          cp "$INP/novatek_nt36532_n81a_fw_csot.bin" "$DEVICE/.cache/firmware/novatek/novatek_nt36532_n81a_fw_csot.bin"
-          cp "$INP/vpu30_2v.mbn" "$DEVICE/.cache/firmware/muyu-video/vpu30_2v.mbn"
 
       - name: Prepare Mu-Silicium and fetch UniXNU modules and IPSW
         shell: bash
@@ -273,6 +250,35 @@ jobs:
           ls -la "$GITHUB_WORKSPACE/gpu-plugin/NativeAdrenoMetal.bundle"
           echo "UNIXNU_GPU_PLUGIN_DIR=$GITHUB_WORKSPACE/gpu-plugin" >> "$GITHUB_ENV"
 
+      - name: Download private inputs and stage firmware
+        env:
+          GH_TOKEN: ${{ secrets.INPUTS_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEVICE="$GITHUB_WORKSPACE/device"
+          INP="$DEVICE/.private-inputs"
+          mkdir -p "$INP"
+          ok=0
+          for i in $(seq 1 60); do
+            if gh release download inputs-v1 -R rzzrz/muyu-private-inputs --dir "$INP" --clobber                  -p "gen71100_gmu.bin" -p "gen71100_sqe.fw" -p "gen71100_zap.mbn"                  -p "novatek_nt36532_n81a_fw_csot.bin" -p "vpu30_2v.mbn"; then
+              ok=1
+              break
+            fi
+            echo "Firmware assets not all ready yet, waiting 20s ($i/60)"
+            sleep 20
+          done
+          [ "$ok" = "1" ]
+          ls -lh "$INP"
+          mkdir -p "$DEVICE/.cache/firmware/muyu-gpu" "$DEVICE/.cache/firmware/gpu"                    "$DEVICE/.cache/firmware/novatek" "$DEVICE/.cache/firmware/muyu-video"
+          for d in "$DEVICE/.cache/firmware/muyu-gpu" "$DEVICE/.cache/firmware/gpu"; do
+            cp "$INP/gen71100_gmu.bin" "$d/gen71100_gmu.bin"
+            cp "$INP/gen71100_sqe.fw" "$d/gen71100_sqe.fw"
+            cp "$INP/gen71100_zap.mbn" "$d/gen71100_zap.mbn"
+          done
+          cp "$INP/novatek_nt36532_n81a_fw_csot.bin" "$DEVICE/.cache/firmware/novatek/novatek_nt36532_n81a_fw_csot.bin"
+          cp "$INP/vpu30_2v.mbn" "$DEVICE/.cache/firmware/muyu-video/vpu30_2v.mbn"
+
       - name: Build kernel, runtime payload (StageA inputs)
         shell: bash
         run: |
@@ -322,6 +328,18 @@ jobs:
           export UNIXNU_BASE_V0="$DEVICE/.private-inputs/m6e-baseline-24A446.img"
           export UNIXNU_FD="$UEFI_FD"
           export MU_BASECORE="$GITHUB_WORKSPACE/uefi-muyu/Mu_Basecore"
+          export GH_TOKEN="${{ secrets.INPUTS_TOKEN }}"
+          INP="$DEVICE/.private-inputs"
+          ok=0
+          for i in $(seq 1 60); do
+            if gh release download inputs-v1 -R rzzrz/muyu-private-inputs --dir "$INP" --clobber -p "m6e-baseline-24A446.img"; then
+              ok=1
+              break
+            fi
+            echo "m6e template not ready yet, waiting 20s ($i/60)"
+            sleep 20
+          done
+          [ "$ok" = "1" ]
           bash "$DEVICE/scripts/macos/compose-stagea.sh"
           ls -lh "$OUT/stagea/"
 
