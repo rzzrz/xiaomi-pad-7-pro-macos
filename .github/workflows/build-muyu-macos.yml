@@ -168,11 +168,9 @@ jobs:
           CORE="$GITHUB_WORKSPACE/UniXNU"
           DEVICE="$GITHUB_WORKSPACE/device"
           NM="$GITHUB_WORKSPACE/native-metal-src"
-          mkdir -p "$CORE/drivers"
-          rm -rf "$CORE/drivers/Adreno740" "$CORE/drivers/GopFramebuffer" "$CORE/drivers/NativeMetal"
-          ln -s "$DEVICE/drivers/Adreno740" "$CORE/drivers/Adreno740"
-          ln -s "$DEVICE/drivers/GopFramebuffer" "$CORE/drivers/GopFramebuffer"
-          ln -s "$NM" "$CORE/drivers/NativeMetal"
+          mkdir -p "$CORE/drivers/Adreno740" "$CORE/drivers/GopFramebuffer"
+          cp "$DEVICE/drivers/Adreno740/NativeAdrenoABI.h" "$CORE/drivers/Adreno740/"
+          cp "$DEVICE/drivers/GopFramebuffer/NativeGOPWire.h" "$CORE/drivers/GopFramebuffer/"
           (cd "$NM" && rustup component add rust-src || true)
           python3 --version
           python3 -c "import tomllib; print('tomllib ok')"
@@ -190,7 +188,7 @@ jobs:
           UEFI="$GITHUB_WORKSPACE/uefi-muyu"
           git clone https://github.com/Project-Silicium/Mu-Silicium.git "$UEFI"
           cd "$UEFI"
-          git submodule update --init --depth 1 Binaries Common/Mu Common/Mu_OEM_Sample Mu_Basecore Silicium-ACPI Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl
+          git submodule update --init --depth 1 --recursive
           for p in muyu-unixnu-integration.patch muyu-bds-direct-unixnu-start.patch muyu-gpu-gmu-pool.patch; do
             if git apply --3way "$DEVICE/patches/uefi/$p"; then
               echo "Applied UEFI patch: $p"
