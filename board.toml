@@ -258,7 +258,7 @@ config = "muyu"              # Resources/Configs/muyu.toml in the Mu-Silicium ch
 dsc = "Platforms/Xiaomi/muyuPkg/muyu.dsc"
 fd = "Build/muyuPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
 preflight = []
-submodules = ["Binaries", "Common/Mu", "Common/Mu_OEM_Sample", "Mu_Basecore", "Silicium-ACPI", "Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl"]
+submodules = []  # initialized recursively by workflow before build
 patches = [
   "Resources/MuPatches/Auth-Service.patch",
   "Resources/MuPatches/Boot-Manager.patch",
