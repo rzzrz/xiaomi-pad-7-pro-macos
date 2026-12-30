@@ -215,6 +215,8 @@ jobs:
       - name: Prepare Mu-Silicium and fetch UniXNU modules and IPSW
         shell: bash
         run: |
+          mkdir -p "$GITHUB_WORKSPACE/logs-live"
+          {
           set -euo pipefail
           export PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin:/usr/local/bin:$(brew --prefix)/bin:$PATH"
           export GIT_TERMINAL_PROMPT=0
@@ -243,10 +245,13 @@ jobs:
           ./unixnu fetch -D "$DEVICE" --out "$OUT" "${LM[@]}"
           ./unixnu ipsw fetch --os macos-27.3-26C5035r -D "$DEVICE" --out "$OUT"
           ./unixnu tree --os macos-27.3-26C5035r -D "$DEVICE" --out "$OUT" "${LM[@]}"
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs-live/01_prepare.log"
 
       - name: Build UEFI package and firmware FD
         shell: bash
         run: |
+          mkdir -p "$GITHUB_WORKSPACE/logs-live"
+          {
           set -euo pipefail
           export PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin:/usr/local/bin:$(brew --prefix)/bin:$PATH"
           CORE="$GITHUB_WORKSPACE/UniXNU"
@@ -262,10 +267,13 @@ jobs:
           ls -lh "$FD"
           python3 -c "import sys; p=sys.argv[1]; s=len(open(p,'rb').read()); print('FD bytes:', s); assert s==3145728, s" "$FD"
           echo "UEFI_FD=$FD" >> "$GITHUB_ENV"
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs-live/02_uefi.log"
 
       - name: Build NativeMetal V2 GPU plugin
         shell: bash
         run: |
+          mkdir -p "$GITHUB_WORKSPACE/logs-live"
+          {
           set -euo pipefail
           export PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin:/usr/local/bin:$(brew --prefix)/bin:$HOME/.cargo/bin:$PATH"
           export NATIVE_METAL_DIR="$GITHUB_WORKSPACE/native-metal-src"
@@ -279,12 +287,15 @@ jobs:
             --out "$GITHUB_WORKSPACE/gpu-plugin/NativeAdrenoMetal.bundle"
           ls -la "$GITHUB_WORKSPACE/gpu-plugin/NativeAdrenoMetal.bundle"
           echo "UNIXNU_GPU_PLUGIN_DIR=$GITHUB_WORKSPACE/gpu-plugin" >> "$GITHUB_ENV"
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs-live/03_gpu.log"
 
       - name: Download private inputs and stage firmware
         env:
           GH_TOKEN: ${{ secrets.INPUTS_TOKEN }}
         shell: bash
         run: |
+          mkdir -p "$GITHUB_WORKSPACE/logs-live"
+          {
           set -euo pipefail
           DEVICE="$GITHUB_WORKSPACE/device"
           INP="$DEVICE/.private-inputs"
@@ -308,10 +319,13 @@ jobs:
           done
           cp "$INP/novatek_nt36532_n81a_fw_csot.bin" "$DEVICE/.cache/firmware/novatek/novatek_nt36532_n81a_fw_csot.bin"
           cp "$INP/vpu30_2v.mbn" "$DEVICE/.cache/firmware/muyu-video/vpu30_2v.mbn"
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs-live/04_fwstage.log"
 
       - name: Build kernel, runtime payload (StageA inputs)
         shell: bash
         run: |
+          mkdir -p "$GITHUB_WORKSPACE/logs-live"
+          {
           set -euo pipefail
           export PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin:/usr/local/bin:$(brew --prefix)/bin:$HOME/.cargo/bin:$PATH"
           export NATIVE_METAL_DIR="$GITHUB_WORKSPACE/native-metal-src"
@@ -344,10 +358,13 @@ jobs:
             ./unixnu build kernel payload --data-ramdisk "$GITHUB_WORKSPACE/seed-cache/data.dbr" --unique-chip-id 123456789abcdef --os macos-27.3-26C5035r -D "$DEVICE" --out "$OUT" "${LM[@]}"
           fi
           ls -lh "$RUN_DIR/kernel/" "$RUN_DIR/payload/" "$RUN_DIR/runtime/"
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs-live/05_kernel.log"
 
       - name: Compose StageA RAM-boot v0 image
         shell: bash
         run: |
+          mkdir -p "$GITHUB_WORKSPACE/logs-live"
+          {
           set -euo pipefail
           export PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin:/usr/local/bin:$(brew --prefix)/bin:$PATH"
           DEVICE="$GITHUB_WORKSPACE/device"
@@ -372,6 +389,7 @@ jobs:
           [ "$ok" = "1" ]
           bash "$DEVICE/scripts/macos/compose-stagea.sh"
           ls -lh "$OUT/stagea/"
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs-live/06_stagea.log"
 
       - name: Upload kernel, payload, seed and StageA to private release
         env:
@@ -397,14 +415,17 @@ jobs:
 
       - name: Upload build logs (always)
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: images-logs-${{ github.run_id }}
-          retention-days: 7
-          if-no-files-found: ignore
-          path: |
-            out-macos/**/logs/*.log
-            out-macos/**/kernel/*.json
-            out-macos/**/payload/*.json
-            out-macos/**/runtime/*.json
-            out-macos/stagea/*.json
+        env:
+          GH_TOKEN: ${{ secrets.INPUTS_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/logs-out"
+          for f in "$GITHUB_WORKSPACE"/logs-live/*.log; do
+            [ -e "$f" ] || continue
+            cp "$f" "$GITHUB_WORKSPACE/logs-out/${{ github.run_id }}-$(basename "$f")"
+          done
+          if ls "$GITHUB_WORKSPACE"/logs-out/*.log >/dev/null 2>&1; then
+            gh release create runtime-v1 --repo rzzrz/muyu-private-inputs --title "UniXNU muyu runtime artifacts" --notes "Build artifacts and state" || true
+            gh release upload runtime-v1 --repo rzzrz/muyu-private-inputs --clobber "$GITHUB_WORKSPACE"/logs-out/*.log
+          fi
