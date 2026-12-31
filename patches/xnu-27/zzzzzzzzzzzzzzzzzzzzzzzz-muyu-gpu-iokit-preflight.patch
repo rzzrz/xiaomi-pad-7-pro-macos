@@ -1,10 +1,10 @@
-diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
 --- a/iokit/Kernel/IOUserClient.cpp
 +++ b/iokit/Kernel/IOUserClient.cpp
-@@ -6673,10 +6673,29 @@
+@@ -7209,10 +7209,30 @@
  	__atomic_store_n(&muyuDisplayMethodTrace, observer, __ATOMIC_RELEASE);
  }
  
++
 +extern "C" {
 +/* Owned native GPU adapter: only page preparation may run before the original
 + * per-client lock. Dispatch/close/map/unmap retain their original serialization. */
@@ -31,7 +31,7 @@ diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
  	auto gpu_hook = uke_gpu_iokit_hook;
  	const uint64_t gpu_entered = gpu_hook ? mach_absolute_time() : 0;
  	const uint32_t gpu_locking = (defaultLocking ? 1u : 0u) | (defaultLockingSingleThreadExternalMethod ? 2u : 0u);
-@@ -6691,10 +6710,15 @@
+@@ -7227,10 +7247,15 @@
  	if (uc2022) {
  		ret = ((IOUserClient2022 *) this)->externalMethod(selector, (IOExternalMethodArgumentsOpaque *) args);
  	} else {
