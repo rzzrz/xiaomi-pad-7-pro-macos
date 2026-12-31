@@ -222,8 +222,9 @@ jobs:
             mkdir -p /tmp/glslang-src && tar -xzf /tmp/glslang-src.tar.gz -C /tmp/glslang-src --strip-components=1
             cmake -S /tmp/glslang-src -B /tmp/glslang-src/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_EXTERNAL=OFF -DENABLE_OPT=OFF -DGLSLANG_TESTS=OFF -DGLSLANG_ENABLE_INSTALL=OFF -DBUILD_WERROR=OFF > /tmp/glslang-cfg.log 2>&1 || { tail -60 /tmp/glslang-cfg.log; exit 1; }
             cmake --build /tmp/glslang-src/build -j4 > /tmp/glslang-make.log 2>&1 || { tail -60 /tmp/glslang-make.log; exit 1; }
-            GV=$(find /tmp/glslang-src/build -type f -name glslangValidator | head -n 1)
-            cp "$GV" /tmp/gvbin/glslangValidator-v150-sdk
+            GV=$(find /tmp/glslang-src/build -name glslangValidator | head -n 1)
+            test -n "$GV" || { ls -la /tmp/glslang-src/build/bin /tmp/glslang-src/build/StandAlone 2>/dev/null; exit 1; }
+            cp -L "$GV" /tmp/gvbin/glslangValidator-v150-sdk
             gh release upload inputs-v1 -R rzzrz/muyu-private-inputs --clobber /tmp/gvbin/glslangValidator-v150-sdk || true
           fi
           chmod +x /tmp/gvbin/glslangValidator-v150-sdk
@@ -474,27 +475,32 @@ jobs:
           GH_TOKEN: ${{ secrets.INPUTS_TOKEN }}
         shell: bash
         run: |
-          set -euo pipefail
-          gh release create runtime-v1 --repo rzzrz/muyu-private-inputs --title "UniXNU muyu runtime artifacts" --notes "Build artifacts and state" || true
+          set +e
+          set +o pipefail
+          gh release view runtime-v1 --repo rzzrz/muyu-private-inputs >/dev/null 2>&1
+          if [ $? -ne 0 ]; then
+            gh release create runtime-v1 --repo rzzrz/muyu-private-inputs --title "UniXNU muyu runtime artifacts" --notes "Build artifacts and state" || true
+          fi
           OUT="$GITHUB_WORKSPACE/out-macos"
           RUN_DIR="$OUT/muyu/macos-27.3-26C5035r/muyu_macos_4k"
           UP="$GITHUB_WORKSPACE/upload-staging"
           mkdir -p "$UP"
-          cp "$OUT/stagea/muyu-macos-stageA.img" "$UP/stageA.img" 2>/dev/null || true
-          cp "$OUT/stagea/muyu-macos-stageA.img.json" "$UP/stageA.img.json" 2>/dev/null || true
-          cp "$RUN_DIR/kernel/kernel.macho" "$UP/kernel.macho" 2>/dev/null || true
-          cp "$RUN_DIR/kernel/kernel.json" "$UP/kernel.json" 2>/dev/null || true
-          cp "$RUN_DIR/payload/payload.img" "$UP/payload.img" 2>/dev/null || true
-          if [ -f "$RUN_DIR/payload/payload.packed" ]; then cp "$RUN_DIR/payload/payload.packed" "$UP/payload.packed"; fi
-          cp "$RUN_DIR/runtime/data.dbr" "$UP/data.dbr" 2>/dev/null || true
-          cp "$RUN_DIR/runtime/inputs.json" "$UP/runtime-inputs.json" 2>/dev/null || true
-          find "$OUT" -type f -name "*.log" 2>/dev/null | while read -r lf; do
-            bn=$(basename "$(dirname "$lf")")-$(basename "$lf")
-            cp "$lf" "$UP/${{ github.run_id }}-${bn}" 2>/dev/null || true
+          for pair in "stagea/muyu-macos-stageA.img:stageA.img" "stagea/muyu-macos-stageA.img.json:stageA.img.json" "kernel/kernel.macho:kernel.macho" "kernel/kernel.json:kernel.json" "payload/payload.img:payload.img" "payload/payload.packed:payload.packed" "runtime/data.dbr:data.dbr" "runtime/inputs.json:runtime-inputs.json"; do
+            src="$RUN_DIR/${pair%%:*}"
+            dst="$UP/${pair##*:}"
+            if [ -f "$src" ]; then cp "$src" "$dst"; fi
           done
+          if [ -f "$OUT/stagea/muyu-macos-stageA.img" ]; then cp "$OUT/stagea/muyu-macos-stageA.img" "$UP/stageA.img"; fi
+          if [ -f "$OUT/stagea/muyu-macos-stageA.img.json" ]; then cp "$OUT/stagea/muyu-macos-stageA.img.json" "$UP/stageA.img.json"; fi
+          if [ -d "$OUT" ]; then
+            find "$OUT" -type f -name "*.log" 2>/dev/null | while read -r lf; do
+              bn=$(basename "$(dirname "$lf")")-$(basename "$lf")
+              cp "$lf" "$UP/${{ github.run_id }}-${bn}" 2>/dev/null || true
+            done
+          fi
           for f in "$GITHUB_WORKSPACE"/logs-live/*.log; do
             [ -e "$f" ] || continue
-            cp "$f" "$UP/${{ github.run_id }}-$(basename "$f")"
+            cp "$f" "$UP/${{ github.run_id }}-$(basename "$f")" || true
           done
           if [ -d "$GITHUB_WORKSPACE/gpu-plugin" ]; then
             (cd "$GITHUB_WORKSPACE/gpu-plugin" && zip -qr /tmp/gpu-plugin.zip NativeAdrenoMetal.bundle) && cp /tmp/gpu-plugin.zip "$UP/gpu-plugin.zip" || true
@@ -505,4 +511,5 @@ jobs:
               sleep 8
             fi
           done
+          echo "upload step finished"
           exit 0
