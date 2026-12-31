@@ -1,21 +1,3 @@
-Keep the original panic on a temporary boot with no reserved panic RAM.
-
---- a/pexpert/arm/pe_init.c
-+++ b/pexpert/arm/pe_init.c
-@@ -727,7 +727,12 @@
- 	 * if the panic header pointer is bogus (e.g. someone stomped on it) then bail.
- 	 */
- 	if (!panic_info) {
--		/* if this happens in development then blow up bigly */
-+#if defined(XNU_DT_PANIC_REGION) && XNU_DT_PANIC_REGION
-+		/* An omitted DT region has no header to update. */
-+		if (!gPanicBase) {
-+			return;
-+		}
-+#endif
- 		assert(panic_info);
- 		return;
- 	}
 --- a/osfmk/kern/debug.c
 +++ b/osfmk/kern/debug.c
 @@ -1266,6 +1266,27 @@
@@ -58,7 +40,7 @@ Keep the original panic on a temporary boot with no reserved panic RAM.
  #include <kern/thread_call.h>
  #include <kern/sched_prim.h>
  #include <kern/assert.h>
-@@ -2014,6 +2017,17 @@
+@@ -2033,6 +2036,17 @@
  	proc_crash_coredump(p);
  
  	sync(p, (void *)NULL, (int *)NULL);
