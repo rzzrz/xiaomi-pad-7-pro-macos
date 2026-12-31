@@ -60,7 +60,6 @@ zzzzzzzzzzzzzzzzzzzzz-muyu-gpu-iokit-phases.patch
 zzzzzzzzzzzzzzzzzzzzzz-muyu-gpu-pe-builtin-args.patch
 zzzzzzzzzzzzzzzzzzzzzzzz-muyu-gpu-iokit-preflight.patch
 zzzzzzzzzzzzzzzzzzzzzzzzz-muyu-wifi-launchd-cache.patch
-zzzzzzzzzzzzzzzzzzzzzzzzzz-muyu-wifi-association-event.patch
 # Uke parity (reference/UniXNU-uke patches/xnu-12377/zzzz-sheng-ipados27-bringup.patch, cpu_start):
 # secondaries start with the MMU off and read DRAM uncached; write ResetHandlerData, const_boot_args
 # and cpu_ttep back to the point of coherency so a secondary cannot start on a stale address space.
@@ -92,9 +91,7 @@ uke-owner-boot-set-recheck.patch
 zzzz-uke-iris-kernel-segments.patch
 # [macOS T2] zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-muyu-crash-exit-trace.patch (iPadOS crash-trace diagnostics; conflicts with macOS 27.3 profile patches)
 # [macOS T2] zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-muyu-crash-exc-print.patch (iPadOS crash-trace diagnostics; conflicts with macOS 27.3 profile patches)
-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-muyu-pmap-bootstrap-32p.patch
 zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-muyu-macos-open-trace.patch
 
 # Uke parity (uke-macos exp16k macOS-jetsam-swap-policy): macOS-on-jetsam proactive compressor swapout,
 # swap-tier promotion and swap-aware jetsam health policy. Defaults to 75% swap_high_pct on >8 GiB RAM.
-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-muyu-jetsam-swap-policy.patch
