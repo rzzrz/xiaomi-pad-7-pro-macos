@@ -1,15 +1,9 @@
-Add the muyu boot panel open ring (user-client opens), the matching-query ring (what each process asks
-
-IOKit to match - a process waiting for a service to appear shows its wait here), for the boot panel.
-
-
-
 --- a/iokit/Kernel/IOUserClient.cpp
 +++ b/iokit/Kernel/IOUserClient.cpp
-@@ -2728,6 +2728,78 @@
- 	return internal_io_service_match_property_table(service, matching, matchingCnt, matches);
+@@ -2788,6 +2788,79 @@
+ 	replacement->release();
  }
- 
+ #endif
 +/*
 + * muyu boot status panel: the newest user-client opens as (process, provider class, type, result). One slot per open by
 + * fetch_add; 512 slots keep every open of a quiet boot, so the panel can list the first ones too. The array is exported
@@ -82,18 +76,19 @@ IOKit to match - a process waiting for a service to appear shows its wait here),
 +	}
 +}
 +
++
  static kern_return_t
  internal_io_service_get_matching_services(
  	mach_port_t main_port,
-@@ -2749,6 +2821,7 @@
- 	if ((dict = OSDynamicCast( OSDictionary, obj))) {
+@@ -2810,6 +2883,7 @@
  		IOTaskRegistryCompatibilityMatching(current_task(), dict);
+ 		native_rosv_rewrite_matching_alias(dict);
  		*existing = IOUserIterator::withIterator(IOService::getMatchingServices( dict ));
 +		muyu_note_match(dict);
  		kr = kIOReturnSuccess;
  	} else {
  		kr = kIOReturnBadArgument;
-@@ -4468,6 +4541,7 @@
+@@ -4940,6 +5014,7 @@
  #if CONFIG_MACF
  	if (!native_sandbox_grant(service) && !native_service_sandbox_grant(service, connect_type) &&
  	    mac_iokit_check_open_service(kauth_cred_get(), service, connect_type) != 0) {
@@ -101,7 +96,7 @@ IOKit to match - a process waiting for a service to appear shows its wait here),
  		return kIOReturnNotPermitted;
  	}
  #endif
-@@ -4507,6 +4581,7 @@
+@@ -4979,6 +5054,7 @@
  #endif
  		res = service->newUserClient( owningTask, (void *) owningTask,
  		    connect_type, propertiesDict, &client );
