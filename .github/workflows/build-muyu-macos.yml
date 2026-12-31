@@ -182,6 +182,13 @@ jobs:
           hash -r
           bison --version | head -1
 
+          gh release download inputs-v1 -R rzzrz/muyu-private-inputs -p "glslangValidator-macos-x86_64" --dir /tmp --clobber
+          echo "cc4fa48b7cdaad6c5bf50799c47d6a50f2d5481c13f9623a4283e4df3b5996da  /tmp/glslangValidator-macos-x86_64" | shasum -a 256 -c -
+          sudo cp /tmp/glslangValidator-macos-x86_64 /usr/local/bin/glslangValidator
+          sudo chmod +x /usr/local/bin/glslangValidator
+          sudo codesign --force --sign - /usr/local/bin/glslangValidator || true
+          glslangValidator --version | head -3
+
           SHA=e4d616c75790b856608d82b9880391ccdc50f2673f4d5dae41d0aa02f67835b3
           GHCR_TOKEN=$(curl -fsSL "https://ghcr.io/token?service=ghcr.io&scope=repository:homebrew/core/llvm/17:pull" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
           curl -fsSL --retry 5 --retry-all-errors --max-time 300 -H "Authorization: Bearer $GHCR_TOKEN" "https://ghcr.io/v2/homebrew/core/llvm/17/blobs/sha256:$SHA" -o /tmp/llvm17.tar.gz
@@ -350,6 +357,7 @@ jobs:
           export PATH="/usr/local/bin:$HOME/.cargo/bin:$PATH"
           export NATIVE_METAL_DIR="$GITHUB_WORKSPACE/native-metal-src"
           /usr/local/bin/bison --version | head -1
+          glslangValidator --version | head -2
           rustc --version
           rustup component list --installed | grep rust-src
           CORE="$GITHUB_WORKSPACE/UniXNU"
