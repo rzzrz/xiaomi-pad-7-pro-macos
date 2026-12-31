@@ -105,8 +105,9 @@ jobs:
           GH_TOKEN: ${{ secrets.INPUTS_TOKEN }}
         shell: bash
         run: |
-          set -euo pipefail
-          gh release view runtime-v1 --repo rzzrz/muyu-private-inputs || gh release create runtime-v1 --repo rzzrz/muyu-private-inputs --title "UniXNU muyu runtime artifacts" --notes "Build artifacts and state" || true
+          set +e
+          set +o pipefail
+          gh release view runtime-v1 --repo rzzrz/muyu-private-inputs >/dev/null 2>&1 || gh release create runtime-v1 --repo rzzrz/muyu-private-inputs --title "UniXNU muyu runtime artifacts" --notes "Build artifacts and state" || true
           RUN_DIR="$GITHUB_WORKSPACE/out-macos/muyu/macos-27.3-26C5035r/muyu_macos_4k"
           cd "$RUN_DIR/userdata"
           gh release upload runtime-v1 --repo rzzrz/muyu-private-inputs --clobber \
@@ -220,7 +221,7 @@ jobs:
             curl -fsSL --retry 5 --retry-all-errors --max-time 120 "https://github.com/KhronosGroup/glslang/archive/refs/tags/vulkan-sdk-1.4.370.0.tar.gz" -o /tmp/glslang-src.tar.gz
             mkdir -p /tmp/glslang-src && tar -xzf /tmp/glslang-src.tar.gz -C /tmp/glslang-src --strip-components=1
             cmake -S /tmp/glslang-src -B /tmp/glslang-src/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_EXTERNAL=OFF -DENABLE_OPT=OFF -DGLSLANG_TESTS=OFF -DGLSLANG_ENABLE_INSTALL=OFF -DBUILD_WERROR=OFF > /tmp/glslang-cfg.log 2>&1 || { tail -60 /tmp/glslang-cfg.log; exit 1; }
-            cmake --build /tmp/glslang-src/build --target glslangValidator -j4 > /tmp/glslang-make.log 2>&1 || { tail -60 /tmp/glslang-make.log; exit 1; }
+            cmake --build /tmp/glslang-src/build -j4 > /tmp/glslang-make.log 2>&1 || { tail -60 /tmp/glslang-make.log; exit 1; }
             GV=$(find /tmp/glslang-src/build -type f -name glslangValidator | head -n 1)
             cp "$GV" /tmp/gvbin/glslangValidator-v150-sdk
             gh release upload inputs-v1 -R rzzrz/muyu-private-inputs --clobber /tmp/gvbin/glslangValidator-v150-sdk || true
@@ -487,9 +488,6 @@ jobs:
           if [ -f "$RUN_DIR/payload/payload.packed" ]; then cp "$RUN_DIR/payload/payload.packed" "$UP/payload.packed"; fi
           cp "$RUN_DIR/runtime/data.dbr" "$UP/data.dbr" 2>/dev/null || true
           cp "$RUN_DIR/runtime/inputs.json" "$UP/runtime-inputs.json" 2>/dev/null || true
-          if [ -d "$GITHUB_WORKSPACE/gpu-plugin" ]; then
-            (cd "$GITHUB_WORKSPACE/gpu-plugin" && zip -qr /tmp/gpu-plugin.zip NativeAdrenoMetal.bundle) && cp /tmp/gpu-plugin.zip "$UP/gpu-plugin.zip" || true
-          fi
           find "$OUT" -type f -name "*.log" 2>/dev/null | while read -r lf; do
             bn=$(basename "$(dirname "$lf")")-$(basename "$lf")
             cp "$lf" "$UP/${{ github.run_id }}-${bn}" 2>/dev/null || true
@@ -498,6 +496,13 @@ jobs:
             [ -e "$f" ] || continue
             cp "$f" "$UP/${{ github.run_id }}-$(basename "$f")"
           done
-          if ls "$UP"/* >/dev/null 2>&1; then
-            for try in 1 2 3; do gh release upload runtime-v1 --repo rzzrz/muyu-private-inputs --clobber "$UP"/* && break || sleep 10; done
+          if [ -d "$GITHUB_WORKSPACE/gpu-plugin" ]; then
+            (cd "$GITHUB_WORKSPACE/gpu-plugin" && zip -qr /tmp/gpu-plugin.zip NativeAdrenoMetal.bundle) && cp /tmp/gpu-plugin.zip "$UP/gpu-plugin.zip" || true
           fi
+          for try in 1 2 3; do
+            if ls "$UP"/* >/dev/null 2>&1; then
+              gh release upload runtime-v1 --repo rzzrz/muyu-private-inputs --clobber "$UP"/* && break
+              sleep 8
+            fi
+          done
+          exit 0
