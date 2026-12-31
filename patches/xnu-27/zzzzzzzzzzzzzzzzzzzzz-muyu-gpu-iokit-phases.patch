@@ -1,7 +1,6 @@
-diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
 --- a/iokit/Kernel/IOUserClient.cpp
 +++ b/iokit/Kernel/IOUserClient.cpp
-@@ -4864,6 +4864,11 @@
+@@ -5336,6 +5336,11 @@
  
  	return err;
  }
@@ -13,7 +12,7 @@ diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
  /* Routine io_connect_map_memory_into_task */
  kern_return_t
  is_io_connect_map_memory_into_task
-@@ -4887,8 +4892,14 @@
+@@ -5359,8 +5364,14 @@
  
  	IOStatisticsClientCall();
  
@@ -28,7 +27,7 @@ diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
  
  	if (map) {
  		*address = map->getAddress();
-@@ -4922,6 +4933,7 @@
+@@ -5394,6 +5405,7 @@
  	}
  
  	client->ipcExit(client->defaultLocking ? kIPCLockWrite : kIPCLockNone);
@@ -36,7 +35,7 @@ diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
  
  	return err;
  }
-@@ -6665,18 +6677,24 @@
+@@ -7201,18 +7213,25 @@
  IOUserClient::callExternalMethod(uint32_t selector, IOExternalMethodArguments * args)
  {
  	IOReturn ret;
@@ -58,6 +57,7 @@ diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
  	}
  	ipcExit(defaultLocking ? (defaultLockingSingleThreadExternalMethod ? kIPCLockWrite : kIPCLockRead) : kIPCLockNone);
 +	if (gpu_hook) gpu_hook(this, 0, 3, selector, gpu_locking, gpu_entered, uint32_t(ret));
- 
++
  	if (observer) {
  		observer(this, selector, static_cast<uint32_t>(ret), true);
+ 	}
