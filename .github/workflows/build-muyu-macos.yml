@@ -106,7 +106,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh release create runtime-v1 --repo rzzrz/muyu-private-inputs --title "UniXNU muyu runtime artifacts" --notes "Build artifacts and state" || true
+          gh release view runtime-v1 --repo rzzrz/muyu-private-inputs || gh release create runtime-v1 --repo rzzrz/muyu-private-inputs --title "UniXNU muyu runtime artifacts" --notes "Build artifacts and state" || true
           RUN_DIR="$GITHUB_WORKSPACE/out-macos/muyu/macos-27.3-26C5035r/muyu_macos_4k"
           cd "$RUN_DIR/userdata"
           gh release upload runtime-v1 --repo rzzrz/muyu-private-inputs --clobber \
@@ -487,6 +487,9 @@ jobs:
           if [ -f "$RUN_DIR/payload/payload.packed" ]; then cp "$RUN_DIR/payload/payload.packed" "$UP/payload.packed"; fi
           cp "$RUN_DIR/runtime/data.dbr" "$UP/data.dbr" 2>/dev/null || true
           cp "$RUN_DIR/runtime/inputs.json" "$UP/runtime-inputs.json" 2>/dev/null || true
+          if [ -d "$GITHUB_WORKSPACE/gpu-plugin" ]; then
+            (cd "$GITHUB_WORKSPACE/gpu-plugin" && zip -qr /tmp/gpu-plugin.zip NativeAdrenoMetal.bundle) && cp /tmp/gpu-plugin.zip "$UP/gpu-plugin.zip" || true
+          fi
           find "$OUT" -type f -name "*.log" 2>/dev/null | while read -r lf; do
             bn=$(basename "$(dirname "$lf")")-$(basename "$lf")
             cp "$lf" "$UP/${{ github.run_id }}-${bn}" 2>/dev/null || true
@@ -496,5 +499,5 @@ jobs:
             cp "$f" "$UP/${{ github.run_id }}-$(basename "$f")"
           done
           if ls "$UP"/* >/dev/null 2>&1; then
-            gh release upload runtime-v1 --repo rzzrz/muyu-private-inputs --clobber "$UP"/* || true
+            for try in 1 2 3; do gh release upload runtime-v1 --repo rzzrz/muyu-private-inputs --clobber "$UP"/* && break || sleep 10; done
           fi
