@@ -182,12 +182,6 @@ jobs:
           hash -r
           bison --version | head -1
 
-          gh release download inputs-v1 -R rzzrz/muyu-private-inputs -p "glslangValidator-macos-x86_64" --dir /tmp --clobber
-          echo "cc4fa48b7cdaad6c5bf50799c47d6a50f2d5481c13f9623a4283e4df3b5996da  /tmp/glslangValidator-macos-x86_64" | shasum -a 256 -c -
-          sudo cp /tmp/glslangValidator-macos-x86_64 /usr/local/bin/glslangValidator
-          sudo chmod +x /usr/local/bin/glslangValidator
-          sudo codesign --force --sign - /usr/local/bin/glslangValidator || true
-          glslangValidator --version | head -3
 
           SHA=e4d616c75790b856608d82b9880391ccdc50f2673f4d5dae41d0aa02f67835b3
           GHCR_TOKEN=$(curl -fsSL "https://ghcr.io/token?service=ghcr.io&scope=repository:homebrew/core/llvm/17:pull" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
@@ -216,6 +210,27 @@ jobs:
 
           python3 -m venv /tmp/pybin
           /tmp/pybin/bin/pip install -q ninja meson
+          /tmp/pybin/bin/pip install -q "cmake==3.31.6" ninja meson
+          export PATH="/tmp/pybin/bin:$PATH"
+          mkdir -p /tmp/gvbin
+          if gh release download inputs-v1 -R rzzrz/muyu-private-inputs -p "glslangValidator-v150-sdk" --dir /tmp/gvbin --clobber 2>/dev/null; then
+            echo "Using cached glslangValidator from release"
+          else
+            echo "Building glslangValidator from vulkan-sdk-1.4.370.0 source"
+            curl -fsSL --retry 5 --retry-all-errors --max-time 120 "https://github.com/KhronosGroup/glslang/archive/refs/tags/vulkan-sdk-1.4.370.0.tar.gz" -o /tmp/glslang-src.tar.gz
+            mkdir -p /tmp/glslang-src && tar -xzf /tmp/glslang-src.tar.gz -C /tmp/glslang-src --strip-components=1
+            cmake -S /tmp/glslang-src -B /tmp/glslang-src/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_EXTERNAL=OFF -DENABLE_OPT=OFF -DGLSLANG_TESTS=OFF -DGLSLANG_ENABLE_INSTALL=OFF -DBUILD_WERROR=OFF > /tmp/glslang-cfg.log 2>&1 || { tail -60 /tmp/glslang-cfg.log; exit 1; }
+            cmake --build /tmp/glslang-src/build --target glslangValidator -j4 > /tmp/glslang-make.log 2>&1 || { tail -60 /tmp/glslang-make.log; exit 1; }
+            GV=$(find /tmp/glslang-src/build -type f -name glslangValidator | head -n 1)
+            cp "$GV" /tmp/gvbin/glslangValidator-v150-sdk
+            gh release upload inputs-v1 -R rzzrz/muyu-private-inputs --clobber /tmp/gvbin/glslangValidator-v150-sdk || true
+          fi
+          chmod +x /tmp/gvbin/glslangValidator-v150-sdk
+          sudo cp /tmp/gvbin/glslangValidator-v150-sdk /usr/local/bin/glslangValidator
+          sudo chmod +x /usr/local/bin/glslangValidator
+          sudo codesign --force --sign - /usr/local/bin/glslangValidator || true
+          hash -r
+          glslangValidator --version | head -1
           echo "/tmp/pybin/bin" >> "$GITHUB_PATH"
           echo "/usr/local/bin" >> "$GITHUB_PATH"
           ninja --version
