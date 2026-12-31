@@ -54,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           for f in dtc; do command -v fdtget >/dev/null || brew install dtc; done
-          curl -fsSL https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz -o /tmp/ipsw.tar.gz
+          curl -fsSL --retry 5 --retry-all-errors --max-time 180 https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz -o /tmp/ipsw.tar.gz
           mkdir -p /tmp/ipsw-bin && tar -xzf /tmp/ipsw.tar.gz -C /tmp/ipsw-bin
           sudo mkdir -p /usr/local/bin
           sudo cp "$(find /tmp/ipsw-bin -type f -name ipsw | head -n 1)" /usr/local/bin/ipsw
@@ -142,7 +142,9 @@ jobs:
           path: native-metal-src
 
       - name: Install host tools (no source brew)
-        timeout-minutes: 20
+        timeout-minutes: 25
+        env:
+          GH_TOKEN: ${{ secrets.INPUTS_TOKEN }}
         shell: bash
         run: |
           mkdir -p "$GITHUB_WORKSPACE/logs-live"
@@ -154,7 +156,9 @@ jobs:
           df -h /
           if ! command -v fdtget >/dev/null; then brew install dtc; fi
 
-          curl -fsSL https://ftp.gnu.org/gnu/mtools/mtools-4.0.51.tar.gz -o /tmp/mtools.tar.gz
+          gh release download inputs-v1 -R rzzrz/muyu-private-inputs -p "mtools-4.0.51.tar.gz" --dir /tmp --clobber
+          mv /tmp/mtools-4.0.51.tar.gz /tmp/mtools.tar.gz
+          echo "368d0b601724513f14feed232c4deba0cf24167fdab58dd5eb3f5938e42fb817  /tmp/mtools.tar.gz" | shasum -a 256 -c -
           tar -xzf /tmp/mtools.tar.gz -C /tmp
           cd /tmp/mtools-4.0.51
           ./configure --prefix=/usr/local --without-x --disable-floppyd > /tmp/mtools-cfg.log 2>&1 || { tail -50 /tmp/mtools-cfg.log; exit 1; }
@@ -164,7 +168,9 @@ jobs:
           hash -r
           mformat -V
 
-          curl -fsSL https://ftp.gnu.org/gnu/bison/bison-3.8.2.tar.gz -o /tmp/bison.tar.gz
+          gh release download inputs-v1 -R rzzrz/muyu-private-inputs -p "bison-3.8.2.tar.gz" --dir /tmp --clobber
+          mv /tmp/bison-3.8.2.tar.gz /tmp/bison.tar.gz
+          echo "06c9e13bdf7eb24d4ceb6b59205a4f67c2c7e7213119644430fe82fbd14a0abb  /tmp/bison.tar.gz" | shasum -a 256 -c -
           tar -xzf /tmp/bison.tar.gz -C /tmp
           cd /tmp/bison-3.8.2
           ./configure --prefix=/usr/local/opt/bison > /tmp/bison-cfg.log 2>&1 || { tail -50 /tmp/bison-cfg.log; exit 1; }
@@ -178,7 +184,7 @@ jobs:
 
           SHA=e4d616c75790b856608d82b9880391ccdc50f2673f4d5dae41d0aa02f67835b3
           GHCR_TOKEN=$(curl -fsSL "https://ghcr.io/token?service=ghcr.io&scope=repository:homebrew/core/llvm/17:pull" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
-          curl -fsSL -H "Authorization: Bearer $GHCR_TOKEN" "https://ghcr.io/v2/homebrew/core/llvm/17/blobs/sha256:$SHA" -o /tmp/llvm17.tar.gz
+          curl -fsSL --retry 5 --retry-all-errors --max-time 300 -H "Authorization: Bearer $GHCR_TOKEN" "https://ghcr.io/v2/homebrew/core/llvm/17/blobs/sha256:$SHA" -o /tmp/llvm17.tar.gz
           sudo mkdir -p /usr/local/opt/llvm17-dist
           sudo tar -xzf /tmp/llvm17.tar.gz -C /usr/local/opt/llvm17-dist
           LOBJ=$(find /usr/local/opt/llvm17-dist -type f -name llvm-objcopy | head -n 1)
@@ -195,7 +201,7 @@ jobs:
           llvm-objcopy --version
           llvm-nm --version | head -2
 
-          curl -fsSL https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz -o /tmp/ipsw.tar.gz
+          curl -fsSL --retry 5 --retry-all-errors --max-time 180 https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz -o /tmp/ipsw.tar.gz
           mkdir -p /tmp/ipsw-bin && tar -xzf /tmp/ipsw.tar.gz -C /tmp/ipsw-bin
           sudo cp "$(find /tmp/ipsw-bin -type f -name ipsw | head -n 1)" /usr/local/bin/ipsw
           sudo chmod +x /usr/local/bin/ipsw
