@@ -29,208 +29,206 @@ jobs:
           ref: run-clean22
           path: device
 
-        - name: Check out patched UniXNU core
-          uses: actions/checkout@v4
-          with:
-            repository: ${{ inputs.core_repo }}
-            ref: ${{ inputs.core_ref }}
-            path: UniXNU
+      - name: Check out patched UniXNU core
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.core_repo }}
+          ref: ${{ inputs.core_ref }}
+          path: UniXNU
 
-        - name: Check out pinned NativeMetal
-          uses: actions/checkout@v4
-          with:
-            repository: UniXNU/NativeMetal
-            ref: 16b0bf51252e8b41ef8315dc8b70d90d4989138e
-            path: native-metal-src
+      - name: Check out pinned NativeMetal
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/NativeMetal
+          ref: 16b0bf51252e8b41ef8315dc8b70d90d4989138e
+          path: native-metal-src
 
-        - name: Install host tools (no source brew)
-          timeout-minutes: 25
-          env:
-            GH_TOKEN: ${{ secrets.INPUTS_TOKEN }}
-          shell: bash
-          run: |
-            mkdir -p "$GITHUB_WORKSPACE/logs-live"
-            {
-            set -euo pipefail
-            ls -d /Applications/Xcode* || true
-            xcodebuild -version
-            sw_vers
-            df -h /
-            if ! command -v fdtget >/dev/null; then brew install dtc; fi
-  
-            gh release download inputs-v1 -R rzzrz/muyu-private-inputs -p "mtools-4.0.51.tar.gz" --dir /tmp --clobber
-            mv /tmp/mtools-4.0.51.tar.gz /tmp/mtools.tar.gz
-            echo "368d0b601724513f14feed232c4deba0cf24167fdab58dd5eb3f5938e42fb817  /tmp/mtools.tar.gz" | shasum -a 256 -c -
-            tar -xzf /tmp/mtools.tar.gz -C /tmp
-            cd /tmp/mtools-4.0.51
-            ./configure --prefix=/usr/local --without-x --disable-floppyd > /tmp/mtools-cfg.log 2>&1 || { tail -50 /tmp/mtools-cfg.log; exit 1; }
-            make -j4 > /tmp/mtools-make.log 2>&1 || { tail -50 /tmp/mtools-make.log; exit 1; }
-            sudo make install > /tmp/mtools-inst.log 2>&1 || { tail -50 /tmp/mtools-inst.log; exit 1; }
-            cd "$GITHUB_WORKSPACE"
-            hash -r
-            mformat -V
-  
-            gh release download inputs-v1 -R rzzrz/muyu-private-inputs -p "bison-3.8.2.tar.gz" --dir /tmp --clobber
-            mv /tmp/bison-3.8.2.tar.gz /tmp/bison.tar.gz
-            echo "06c9e13bdf7eb24d4ceb6b59205a4f67c2c7e7213119644430fe82fbd14a0abb  /tmp/bison.tar.gz" | shasum -a 256 -c -
-            tar -xzf /tmp/bison.tar.gz -C /tmp
-            cd /tmp/bison-3.8.2
-            ./configure --prefix=/usr/local/opt/bison > /tmp/bison-cfg.log 2>&1 || { tail -50 /tmp/bison-cfg.log; exit 1; }
-            make -j4 > /tmp/bison-make.log 2>&1 || { tail -50 /tmp/bison-make.log; exit 1; }
-            sudo make install > /tmp/bison-inst.log 2>&1 || { tail -50 /tmp/bison-inst.log; exit 1; }
-            sudo ln -sf /usr/local/opt/bison/bin/bison /usr/local/bin/bison
-            sudo ln -sf /usr/local/opt/bison/bin/yacc /usr/local/bin/yacc
-            cd "$GITHUB_WORKSPACE"
-            hash -r
-            bison --version | head -1
-  
-  
-            SHA=e4d616c75790b856608d82b9880391ccdc50f2673f4d5dae41d0aa02f67835b3
-            GHCR_TOKEN=$(curl -fsSL "https://ghcr.io/token?service=ghcr.io&scope=repository:homebrew/core/llvm/17:pull" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
-            curl -fsSL --retry 5 --retry-all-errors --max-time 300 -H "Authorization: Bearer $GHCR_TOKEN" "https://ghcr.io/v2/homebrew/core/llvm/17/blobs/sha256:$SHA" -o /tmp/llvm17.tar.gz
-            sudo mkdir -p /usr/local/opt/llvm17-dist
-            sudo tar -xzf /tmp/llvm17.tar.gz -C /usr/local/opt/llvm17-dist
-            LOBJ=$(find /usr/local/opt/llvm17-dist -type f -name llvm-objcopy | head -n 1)
-            LNM=$(find /usr/local/opt/llvm17-dist -type f -name llvm-nm | head -n 1)
-            LDIR=$(dirname "$LOBJ")
-            if [ -f /usr/local/opt/zstd/lib/libzstd.1.dylib ]; then sudo cp -f /usr/local/opt/zstd/lib/libzstd.1.dylib "$LDIR/../lib/" 2>/dev/null || true; fi
-            sudo ln -sf "$LOBJ" /usr/local/bin/llvm-objcopy
-            sudo ln -sf "$LNM" /usr/local/bin/llvm-nm
-            export DYLD_FALLBACK_LIBRARY_PATH="$LDIR/../lib:/usr/local/lib"
-            echo "DYLD_FALLBACK_LIBRARY_PATH=$DYLD_FALLBACK_LIBRARY_PATH" >> "$GITHUB_ENV"
-            echo "CLANG_BIN=$LDIR" >> "$GITHUB_ENV"
-            echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
-            echo "$LDIR" >> "$GITHUB_PATH"
-            llvm-objcopy --version
-            llvm-nm --version | head -2
-  
-            curl -fsSL --retry 5 --retry-all-errors --max-time 180 https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz -o /tmp/ipsw.tar.gz
-            mkdir -p /tmp/ipsw-bin && tar -xzf /tmp/ipsw.tar.gz -C /tmp/ipsw-bin
-            sudo cp "$(find /tmp/ipsw-bin -type f -name ipsw | head -n 1)" /usr/local/bin/ipsw
-            sudo chmod +x /usr/local/bin/ipsw
-            ipsw version || true
-  
-            python3 -m venv /tmp/pybin
-            /tmp/pybin/bin/pip install -q ninja meson
-            /tmp/pybin/bin/pip install -q "cmake==3.31.6" ninja meson
-            export PATH="/tmp/pybin/bin:$PATH"
-            mkdir -p /tmp/gvbin
-            if gh release download inputs-v1 -R rzzrz/muyu-private-inputs -p "glslangValidator-v150-sdk" --dir /tmp/gvbin --clobber 2>/dev/null; then
-              echo "Using cached glslangValidator from release"
-            else
-              echo "Building glslangValidator from vulkan-sdk-1.4.370.0 source"
-              curl -fsSL --retry 5 --retry-all-errors --max-time 120 "https://github.com/KhronosGroup/glslang/archive/refs/tags/vulkan-sdk-1.4.370.0.tar.gz" -o /tmp/glslang-src.tar.gz
-              mkdir -p /tmp/glslang-src && tar -xzf /tmp/glslang-src.tar.gz -C /tmp/glslang-src --strip-components=1
-              cmake -S /tmp/glslang-src -B /tmp/glslang-src/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_EXTERNAL=OFF -DENABLE_OPT=OFF -DGLSLANG_TESTS=OFF -DGLSLANG_ENABLE_INSTALL=OFF -DBUILD_WERROR=OFF > /tmp/glslang-cfg.log 2>&1 || { tail -60 /tmp/glslang-cfg.log; exit 1; }
-              cmake --build /tmp/glslang-src/build -j4 > /tmp/glslang-make.log 2>&1 || { tail -60 /tmp/glslang-make.log; exit 1; }
-              GV=$(find /tmp/glslang-src/build -name glslangValidator | head -n 1)
-              test -n "$GV" || { ls -la /tmp/glslang-src/build/bin /tmp/glslang-src/build/StandAlone 2>/dev/null; exit 1; }
-              cp -L "$GV" /tmp/gvbin/glslangValidator-v150-sdk
-              gh release upload inputs-v1 -R rzzrz/muyu-private-inputs --clobber /tmp/gvbin/glslangValidator-v150-sdk || true
-            fi
-            chmod +x /tmp/gvbin/glslangValidator-v150-sdk
-            sudo cp /tmp/gvbin/glslangValidator-v150-sdk /usr/local/bin/glslangValidator
-            sudo chmod +x /usr/local/bin/glslangValidator
-            sudo codesign --force --sign - /usr/local/bin/glslangValidator || true
-            hash -r
-            glslangValidator --version | head -1
-            echo "/tmp/pybin/bin" >> "$GITHUB_PATH"
-            echo "/usr/local/bin" >> "$GITHUB_PATH"
-            ninja --version
-  
-            export PATH="$HOME/.cargo/bin:$PATH"
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-            python3 - <<'RUST'
-            import subprocess
-            ok = False
-            for attempt in range(3):
-                try:
-                    subprocess.run(["rustup", "component", "add", "rust-src"], timeout=240, check=True)
-                    ok = True
-                    break
-                except Exception as e:
-                    print(f"rust-src attempt {attempt+1} failed/timeout: {e}", flush=True)
-            out = subprocess.run(["rustup", "component", "list", "--installed"], capture_output=True, text=True).stdout
-            print("installed rust components:", out)
-            if "rust-src" not in out:
-                raise SystemExit("rust-src still not installed")
-            RUST
-            } 2>&1 | tee "$GITHUB_WORKSPACE/logs-live/00_tools.log"
+      - name: Install host tools (no source brew)
+        timeout-minutes: 25
+        env:
+          GH_TOKEN: ${{ secrets.INPUTS_TOKEN }}
+        shell: bash
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/logs-live"
+          {
+          set -euo pipefail
+          ls -d /Applications/Xcode* || true
+          xcodebuild -version
+          sw_vers
+          df -h /
+          if ! command -v fdtget >/dev/null; then brew install dtc; fi
 
-  - name: Prepare UniXNU tree for plugin build
-    shell: bash
-    run: |
-      mkdir -p "$GITHUB_WORKSPACE/logs-live"
-      {
-      set -euo pipefail
-      export PATH="/usr/local/bin:$PATH"
-      export GIT_TERMINAL_PROMPT=0
-      CORE="$GITHUB_WORKSPACE/UniXNU"
-      DEVICE="$GITHUB_WORKSPACE/device"
-      OUT="$GITHUB_WORKSPACE/out-macos"
-      LM=(--local-module "driver:ArmDTPlatform=$DEVICE/drivers/ArmDTPlatform"           --local-module "driver:GopFramebuffer=$DEVICE/drivers/GopFramebuffer"           --local-module "driver:Adreno740=$DEVICE/drivers/Adreno740"           --local-module "driver:AdrenoMetal=$DEVICE/drivers/AdrenoMetal"           --local-module "driver:AppleKeyStoreState=$DEVICE/drivers/AppleKeyStoreState"           --local-module "kit:Sm8550Platform=$DEVICE/kits/Sm8550Platform"           --local-module "kit:Sm7675Platform=$DEVICE/kits/Sm7675Platform")
-      if [ -d "$DEVICE/drivers/Ath12kWifi" ]; then
-        LM+=(--local-module "driver:Ath12kWifi=$DEVICE/drivers/Ath12kWifi")
-      fi
-      cd "$CORE"
-      ./unixnu defconfig muyu_macos_4k_defconfig --os macos-27.3-26C5035r -D "$DEVICE" --out "$OUT" "${LM[@]}"
-      ./unixnu fetch -D "$DEVICE" --out "$OUT" "${LM[@]}"
-      ./unixnu tree --os macos-27.3-26C5035r -D "$DEVICE" --out "$OUT" "${LM[@]}"
-      ./unixnu ipsw fetch --os macos-27.3-26C5035r -D "$DEVICE" --out "$OUT"
-      } 2>&1 | tee "$GITHUB_WORKSPACE/logs-live/01_prepare.log" 
+          gh release download inputs-v1 -R rzzrz/muyu-private-inputs -p "mtools-4.0.51.tar.gz" --dir /tmp --clobber
+          mv /tmp/mtools-4.0.51.tar.gz /tmp/mtools.tar.gz
+          echo "368d0b601724513f14feed232c4deba0cf24167fdab58dd5eb3f5938e42fb817  /tmp/mtools.tar.gz" | shasum -a 256 -c -
+          tar -xzf /tmp/mtools.tar.gz -C /tmp
+          cd /tmp/mtools-4.0.51
+          ./configure --prefix=/usr/local --without-x --disable-floppyd > /tmp/mtools-cfg.log 2>&1 || { tail -50 /tmp/mtools-cfg.log; exit 1; }
+          make -j4 > /tmp/mtools-make.log 2>&1 || { tail -50 /tmp/mtools-make.log; exit 1; }
+          sudo make install > /tmp/mtools-inst.log 2>&1 || { tail -50 /tmp/mtools-inst.log; exit 1; }
+          cd "$GITHUB_WORKSPACE"
+          hash -r
+          mformat -V
 
-  - name: Build NativeMetal V2 GPU plugin (16b0bf51 for A732/A735)
-    timeout-minutes: 100
-    shell: bash
-    run: |
-      mkdir -p "$GITHUB_WORKSPACE/logs-live"
-      {
-      set -euo pipefail
-      export PATH="/usr/local/bin:$HOME/.cargo/bin:$PATH"
-      export NATIVE_METAL_DIR="$GITHUB_WORKSPACE/native-metal-src"
-      /usr/local/bin/bison --version | head -1
-      glslangValidator --version | head -2
-      rustc --version
-      rustup component list --installed | grep rust-src
-      CORE="$GITHUB_WORKSPACE/UniXNU"
-      OUT="$GITHUB_WORKSPACE/out-macos"
-      TREE="$OUT/muyu/macos-27.3-26C5035r/muyu_macos_4k/tree"
-      ls -la "$TREE/drivers/Adreno740/NativeAdrenoABI.h" "$TREE/drivers/GopFramebuffer/NativeGOPWire.h"
-      python3 "$TREE/scripts/build-native-metal-plugin.py"         --target macos27 --no-seed-cache         --source "$NATIVE_METAL_DIR"         --out "$GITHUB_WORKSPACE/gpu-plugin/NativeAdrenoMetal.bundle"
-      BUNDLE="$GITHUB_WORKSPACE/gpu-plugin/NativeAdrenoMetal.bundle"
-      ls -la "$BUNDLE"
-      codesign -dvvv "$BUNDLE" 2>&1 | tee "$GITHUB_WORKSPACE/logs-live/codesign.txt"
-      CDHASH=$(sed -n 's/^CDHash=//p' "$GITHUB_WORKSPACE/logs-live/codesign.txt" | head -n1 | tr -d '
-')
-      echo "BUILT_CDHash=$CDHASH" | tee "$GITHUB_WORKSPACE/cdhash.txt"
-      printf '%s
-' "$CDHASH" > "$GITHUB_WORKSPACE/gpu-cdhash-16b0bf51.txt"
-      cp "$BUNDLE/Contents/Resources/gpu-build.json" "$GITHUB_WORKSPACE/gpu-build-16b0bf51.json"
-      (cd "$GITHUB_WORKSPACE/gpu-plugin" && zip -qr /tmp/gpu-plugin-16b0bf51.zip NativeAdrenoMetal.bundle)
-      cp /tmp/gpu-plugin-16b0bf51.zip "$GITHUB_WORKSPACE/gpu-plugin-16b0bf51.zip"
-      } 2>&1 | tee "$GITHUB_WORKSPACE/logs-live/03_gpu.log" 
+          gh release download inputs-v1 -R rzzrz/muyu-private-inputs -p "bison-3.8.2.tar.gz" --dir /tmp --clobber
+          mv /tmp/bison-3.8.2.tar.gz /tmp/bison.tar.gz
+          echo "06c9e13bdf7eb24d4ceb6b59205a4f67c2c7e7213119644430fe82fbd14a0abb  /tmp/bison.tar.gz" | shasum -a 256 -c -
+          tar -xzf /tmp/bison.tar.gz -C /tmp
+          cd /tmp/bison-3.8.2
+          ./configure --prefix=/usr/local/opt/bison > /tmp/bison-cfg.log 2>&1 || { tail -50 /tmp/bison-cfg.log; exit 1; }
+          make -j4 > /tmp/bison-make.log 2>&1 || { tail -50 /tmp/bison-make.log; exit 1; }
+          sudo make install > /tmp/bison-inst.log 2>&1 || { tail -50 /tmp/bison-inst.log; exit 1; }
+          sudo ln -sf /usr/local/opt/bison/bin/bison /usr/local/bin/bison
+          sudo ln -sf /usr/local/opt/bison/bin/yacc /usr/local/bin/yacc
+          cd "$GITHUB_WORKSPACE"
+          hash -r
+          bison --version | head -1
 
-  - name: Upload plugin to plugin-16b0bf51 release
-    if: always()
-    env:
-      GH_TOKEN: ${{ secrets.INPUTS_TOKEN }}
-      GODEBUG: http2client=0
-    shell: bash
-    run: |
-      set +e
-      gh release view plugin-16b0bf51 --repo rzzrz/muyu-private-inputs >/dev/null 2>&1 || gh release create plugin-16b0bf51 --repo rzzrz/muyu-private-inputs --title "A732 plugin 16b0bf51" --notes "NativeMetal 16b0bf51 macos27 bundle"
-      mkdir -p "$GITHUB_WORKSPACE/logs-live"
-      UP="$GITHUB_WORKSPACE/up"
-      mkdir -p "$UP"
-      for f in gpu-plugin-16b0bf51.zip gpu-cdhash-16b0bf51.txt gpu-build-16b0bf51.json; do
-        if [ -f "$GITHUB_WORKSPACE/$f" ]; then cp "$GITHUB_WORKSPACE/$f" "$UP/$f"; fi
-      done
-      for lf in "$GITHUB_WORKSPACE"/logs-live/*.log "$GITHUB_WORKSPACE"/logs-live/*.txt; do
-        [ -f "$lf" ] || continue
-        cp "$lf" "$UP/a732-$(basename "$lf")"
-      done
-      for a in "$UP"/*; do
-        [ -f "$a" ] || continue
-        gh release upload plugin-16b0bf51 --repo rzzrz/muyu-private-inputs --clobber "$a" || true
-      done
-      exit 0
+
+          SHA=e4d616c75790b856608d82b9880391ccdc50f2673f4d5dae41d0aa02f67835b3
+          GHCR_TOKEN=$(curl -fsSL "https://ghcr.io/token?service=ghcr.io&scope=repository:homebrew/core/llvm/17:pull" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+          curl -fsSL --retry 5 --retry-all-errors --max-time 300 -H "Authorization: Bearer $GHCR_TOKEN" "https://ghcr.io/v2/homebrew/core/llvm/17/blobs/sha256:$SHA" -o /tmp/llvm17.tar.gz
+          sudo mkdir -p /usr/local/opt/llvm17-dist
+          sudo tar -xzf /tmp/llvm17.tar.gz -C /usr/local/opt/llvm17-dist
+          LOBJ=$(find /usr/local/opt/llvm17-dist -type f -name llvm-objcopy | head -n 1)
+          LNM=$(find /usr/local/opt/llvm17-dist -type f -name llvm-nm | head -n 1)
+          LDIR=$(dirname "$LOBJ")
+          if [ -f /usr/local/opt/zstd/lib/libzstd.1.dylib ]; then sudo cp -f /usr/local/opt/zstd/lib/libzstd.1.dylib "$LDIR/../lib/" 2>/dev/null || true; fi
+          sudo ln -sf "$LOBJ" /usr/local/bin/llvm-objcopy
+          sudo ln -sf "$LNM" /usr/local/bin/llvm-nm
+          export DYLD_FALLBACK_LIBRARY_PATH="$LDIR/../lib:/usr/local/lib"
+          echo "DYLD_FALLBACK_LIBRARY_PATH=$DYLD_FALLBACK_LIBRARY_PATH" >> "$GITHUB_ENV"
+          echo "CLANG_BIN=$LDIR" >> "$GITHUB_ENV"
+          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+          echo "$LDIR" >> "$GITHUB_PATH"
+          llvm-objcopy --version
+          llvm-nm --version | head -2
+
+          curl -fsSL --retry 5 --retry-all-errors --max-time 180 https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz -o /tmp/ipsw.tar.gz
+          mkdir -p /tmp/ipsw-bin && tar -xzf /tmp/ipsw.tar.gz -C /tmp/ipsw-bin
+          sudo cp "$(find /tmp/ipsw-bin -type f -name ipsw | head -n 1)" /usr/local/bin/ipsw
+          sudo chmod +x /usr/local/bin/ipsw
+          ipsw version || true
+
+          python3 -m venv /tmp/pybin
+          /tmp/pybin/bin/pip install -q ninja meson
+          /tmp/pybin/bin/pip install -q "cmake==3.31.6" ninja meson
+          export PATH="/tmp/pybin/bin:$PATH"
+          mkdir -p /tmp/gvbin
+          if gh release download inputs-v1 -R rzzrz/muyu-private-inputs -p "glslangValidator-v150-sdk" --dir /tmp/gvbin --clobber 2>/dev/null; then
+            echo "Using cached glslangValidator from release"
+          else
+            echo "Building glslangValidator from vulkan-sdk-1.4.370.0 source"
+            curl -fsSL --retry 5 --retry-all-errors --max-time 120 "https://github.com/KhronosGroup/glslang/archive/refs/tags/vulkan-sdk-1.4.370.0.tar.gz" -o /tmp/glslang-src.tar.gz
+            mkdir -p /tmp/glslang-src && tar -xzf /tmp/glslang-src.tar.gz -C /tmp/glslang-src --strip-components=1
+            cmake -S /tmp/glslang-src -B /tmp/glslang-src/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_EXTERNAL=OFF -DENABLE_OPT=OFF -DGLSLANG_TESTS=OFF -DGLSLANG_ENABLE_INSTALL=OFF -DBUILD_WERROR=OFF > /tmp/glslang-cfg.log 2>&1 || { tail -60 /tmp/glslang-cfg.log; exit 1; }
+            cmake --build /tmp/glslang-src/build -j4 > /tmp/glslang-make.log 2>&1 || { tail -60 /tmp/glslang-make.log; exit 1; }
+            GV=$(find /tmp/glslang-src/build -name glslangValidator | head -n 1)
+            test -n "$GV" || { ls -la /tmp/glslang-src/build/bin /tmp/glslang-src/build/StandAlone 2>/dev/null; exit 1; }
+            cp -L "$GV" /tmp/gvbin/glslangValidator-v150-sdk
+            gh release upload inputs-v1 -R rzzrz/muyu-private-inputs --clobber /tmp/gvbin/glslangValidator-v150-sdk || true
+          fi
+          chmod +x /tmp/gvbin/glslangValidator-v150-sdk
+          sudo cp /tmp/gvbin/glslangValidator-v150-sdk /usr/local/bin/glslangValidator
+          sudo chmod +x /usr/local/bin/glslangValidator
+          sudo codesign --force --sign - /usr/local/bin/glslangValidator || true
+          hash -r
+          glslangValidator --version | head -1
+          echo "/tmp/pybin/bin" >> "$GITHUB_PATH"
+          echo "/usr/local/bin" >> "$GITHUB_PATH"
+          ninja --version
+
+          export PATH="$HOME/.cargo/bin:$PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          python3 - <<'RUST'
+          import subprocess
+          ok = False
+          for attempt in range(3):
+              try:
+                  subprocess.run(["rustup", "component", "add", "rust-src"], timeout=240, check=True)
+                  ok = True
+                  break
+              except Exception as e:
+                  print(f"rust-src attempt {attempt+1} failed/timeout: {e}", flush=True)
+          out = subprocess.run(["rustup", "component", "list", "--installed"], capture_output=True, text=True).stdout
+          print("installed rust components:", out)
+          if "rust-src" not in out:
+              raise SystemExit("rust-src still not installed")
+          RUST
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs-live/00_tools.log"
+
+      - name: Prepare UniXNU tree for plugin build
+        shell: bash
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/logs-live"
+          {
+          set -euo pipefail
+          export PATH="/usr/local/bin:$PATH"
+          export GIT_TERMINAL_PROMPT=0
+          CORE="$GITHUB_WORKSPACE/UniXNU"
+          DEVICE="$GITHUB_WORKSPACE/device"
+          OUT="$GITHUB_WORKSPACE/out-macos"
+          LM=(--local-module "driver:ArmDTPlatform=$DEVICE/drivers/ArmDTPlatform" --local-module "driver:GopFramebuffer=$DEVICE/drivers/GopFramebuffer" --local-module "driver:Adreno740=$DEVICE/drivers/Adreno740" --local-module "driver:AdrenoMetal=$DEVICE/drivers/AdrenoMetal" --local-module "driver:AppleKeyStoreState=$DEVICE/drivers/AppleKeyStoreState" --local-module "kit:Sm8550Platform=$DEVICE/kits/Sm8550Platform" --local-module "kit:Sm7675Platform=$DEVICE/kits/Sm7675Platform")
+          if [ -d "$DEVICE/drivers/Ath12kWifi" ]; then
+            LM+=(--local-module "driver:Ath12kWifi=$DEVICE/drivers/Ath12kWifi")
+          fi
+          cd "$CORE"
+          ./unixnu defconfig muyu_macos_4k_defconfig --os macos-27.3-26C5035r -D "$DEVICE" --out "$OUT" "${LM[@]}"
+          ./unixnu fetch -D "$DEVICE" --out "$OUT" "${LM[@]}"
+          ./unixnu tree --os macos-27.3-26C5035r -D "$DEVICE" --out "$OUT" "${LM[@]}"
+          ./unixnu ipsw fetch --os macos-27.3-26C5035r -D "$DEVICE" --out "$OUT"
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs-live/01_prepare.log" 
+
+      - name: Build NativeMetal V2 GPU plugin (16b0bf51 for A732/A735)
+        timeout-minutes: 100
+        shell: bash
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/logs-live"
+          {
+          set -euo pipefail
+          export PATH="/usr/local/bin:$HOME/.cargo/bin:$PATH"
+          export NATIVE_METAL_DIR="$GITHUB_WORKSPACE/native-metal-src"
+          /usr/local/bin/bison --version | head -1
+          glslangValidator --version | head -2
+          rustc --version
+          rustup component list --installed | grep rust-src
+          CORE="$GITHUB_WORKSPACE/UniXNU"
+          OUT="$GITHUB_WORKSPACE/out-macos"
+          TREE="$OUT/muyu/macos-27.3-26C5035r/muyu_macos_4k/tree"
+          ls -la "$TREE/drivers/Adreno740/NativeAdrenoABI.h" "$TREE/drivers/GopFramebuffer/NativeGOPWire.h"
+          python3 "$TREE/scripts/build-native-metal-plugin.py" --target macos27 --no-seed-cache --source "$NATIVE_METAL_DIR" --out "$GITHUB_WORKSPACE/gpu-plugin/NativeAdrenoMetal.bundle"
+          BUNDLE="$GITHUB_WORKSPACE/gpu-plugin/NativeAdrenoMetal.bundle"
+          ls -la "$BUNDLE"
+          codesign -dvvv "$BUNDLE" 2>&1 | tee "$GITHUB_WORKSPACE/logs-live/codesign.txt"
+          CDHASH=$(sed -n 's/^CDHash=//p' "$GITHUB_WORKSPACE/logs-live/codesign.txt" | head -n1 | tr -d '\r')
+          echo "BUILT_CDHash=$CDHASH" | tee "$GITHUB_WORKSPACE/cdhash.txt"
+          printf '%s\n' "$CDHASH" > "$GITHUB_WORKSPACE/gpu-cdhash-16b0bf51.txt"
+          cp "$BUNDLE/Contents/Resources/gpu-build.json" "$GITHUB_WORKSPACE/gpu-build-16b0bf51.json"
+          (cd "$GITHUB_WORKSPACE/gpu-plugin" && zip -qr /tmp/gpu-plugin-16b0bf51.zip NativeAdrenoMetal.bundle)
+          cp /tmp/gpu-plugin-16b0bf51.zip "$GITHUB_WORKSPACE/gpu-plugin-16b0bf51.zip"
+          } 2>&1 | tee "$GITHUB_WORKSPACE/logs-live/03_gpu.log" 
+
+      - name: Upload plugin to plugin-16b0bf51 release
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.INPUTS_TOKEN }}
+          GODEBUG: http2client=0
+        shell: bash
+        run: |
+          set +e
+          gh release view plugin-16b0bf51 --repo rzzrz/muyu-private-inputs >/dev/null 2>&1 || gh release create plugin-16b0bf51 --repo rzzrz/muyu-private-inputs --title "A732 plugin 16b0bf51" --notes "NativeMetal 16b0bf51 macos27 bundle"
+          mkdir -p "$GITHUB_WORKSPACE/logs-live"
+          UP="$GITHUB_WORKSPACE/up"
+          mkdir -p "$UP"
+          for f in gpu-plugin-16b0bf51.zip gpu-cdhash-16b0bf51.txt gpu-build-16b0bf51.json; do
+            if [ -f "$GITHUB_WORKSPACE/$f" ]; then cp "$GITHUB_WORKSPACE/$f" "$UP/$f"; fi
+          done
+          for lf in "$GITHUB_WORKSPACE"/logs-live/*.log "$GITHUB_WORKSPACE"/logs-live/*.txt; do
+            [ -f "$lf" ] || continue
+            cp "$lf" "$UP/a732-$(basename "$lf")"
+          done
+          for a in "$UP"/*; do
+            [ -f "$a" ] || continue
+            gh release upload plugin-16b0bf51 --repo rzzrz/muyu-private-inputs --clobber "$a" || true
+          done
+          exit 0
