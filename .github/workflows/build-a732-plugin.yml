@@ -2,6 +2,9 @@ name: build-a732-plugin-16b0bf51
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - plugin-a732-16b0bf51
 
 permissions:
   contents: read
@@ -197,7 +200,8 @@ jobs:
       BUNDLE="$GITHUB_WORKSPACE/gpu-plugin/NativeAdrenoMetal.bundle"
       ls -la "$BUNDLE"
       codesign -dvvv "$BUNDLE" 2>&1 | tee "$GITHUB_WORKSPACE/logs-live/codesign.txt"
-      CDHASH=$(sed -n 's/^CDHash=//p' "$GITHUB_WORKSPACE/logs-live/codesign.txt" | head -n1 | tr -d '')
+      CDHASH=$(sed -n 's/^CDHash=//p' "$GITHUB_WORKSPACE/logs-live/codesign.txt" | head -n1 | tr -d '
+')
       echo "BUILT_CDHash=$CDHASH" | tee "$GITHUB_WORKSPACE/cdhash.txt"
       printf '%s
 ' "$CDHASH" > "$GITHUB_WORKSPACE/gpu-cdhash-16b0bf51.txt"
