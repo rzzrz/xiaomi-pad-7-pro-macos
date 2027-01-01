@@ -32,8 +32,8 @@ jobs:
       - name: Check out patched UniXNU core
         uses: actions/checkout@v4
         with:
-          repository: ${{ inputs.core_repo }}
-          ref: ${{ inputs.core_ref }}
+          repository: rzzrz/UniXNU
+          ref: muyu-macos-build
           path: UniXNU
 
       - name: Check out pinned NativeMetal
